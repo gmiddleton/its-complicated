@@ -70,11 +70,15 @@ Install a packaged build with `code --install-extension its-complicated-dbt-0.1.
 
 ### Releasing
 
-Publishing is automated by `.github/workflows/publish.yml` using Marketplace Trusted Publishing (no tokens stored):
+Releases are automatic (`.github/workflows/publish.yml`): every push to `main` that passes CI is published to the
+Visual Studio Marketplace with Trusted Publishing (no tokens stored), tagged `vX.Y.Z`, and released on GitHub with the
+`.vsix` attached and the commit list as notes.
 
-1. Bump `version` in `package.json` (and `package-lock.json` via `npm version <x.y.z> --no-git-tag-version`) and update `CHANGELOG.md`; merge to `main`.
-2. On GitHub, create a release with tag `v<x.y.z>` (must match `package.json`) and publish it.
-3. The workflow typechecks, tests, packages, publishes to the Marketplace and attaches the `.vsix` to the release.
+- **Versions:** the next patch after the latest `v*` tag (0.2.0 → 0.2.1 → …). To release a minor or major version,
+  raise `version` in `package.json`; that version is used when it is higher.
+- **Skipped when nothing user-facing changed:** if the packaged extension is identical to the previous release apart
+  from the version (e.g. only tests, CI or dev tooling changed), no release is made.
+- If the `marketplace` environment requires a reviewer, approve the run under **Actions**.
 
 ### Layout
 

@@ -1,55 +1,129 @@
 name: Publish
 
-# Publishes to the Visual Studio Marketplace when a GitHub Release is published.
-# Auth uses Marketplace Trusted Publishing (OIDC): no tokens are stored in GitHub.
-# The Marketplace policy must name this repository, this workflow file (publish.yml)
-# and the "marketplace" environment.
+# Every push to main that passes CI is released automatically:
+#   1. work out the next version (latest v* tag + 1 patch, or package.json if higher),
+#   2. build the .vsix and skip the release if users would get the same extension
+#      as the previous release (e.g. only tests, CI or dev tooling changed),
+#   3. publish to the Visual Studio Marketplace (Trusted Publishing / OIDC, no stored
+#      tokens) and create the vX.Y.Z tag + GitHub Release with the .vsix attached.
+#
+# The Marketplace Trusted Publishing policy must name this repository, this workflow
+# file (publish.yml) and the "marketplace" environment.
+#
+# To release a minor/major version, raise "version" in package.json; otherwise patch
+# versions are assigned automatically.
 
 on:
-  release:
-    types: [published]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: publish
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish to Marketplace
+  plan:
+    name: Build & decide
+    # Only after a successful CI run for a push to main (or when started by hand).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    environment: marketplace
     permissions:
-      contents: write # attach the .vsix to the GitHub Release
-      id-token: write # exchange the GitHub OIDC token for a Marketplace credential
+      contents: read
+    outputs:
+      release: ${{ steps.compare.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
+      - id: sha
+        run: echo "sha=${{ github.event.workflow_run.head_sha || github.sha }}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.sha.outputs.sha }}
+          fetch-depth: 0 # tags and history for versioning and release notes
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
 
-      - name: Check release tag matches package.json version
-        id: version
-        run: |
-          version=$(node -p "require('./package.json').version")
-          tag="${GITHUB_REF_NAME}"
-          if [ "$tag" != "v$version" ]; then
-            echo "::error::Release tag '$tag' does not match package.json version 'v$version'. Bump the version or fix the tag."
-            exit 1
-          fi
-          echo "vsix=its-complicated-dbt-$version.vsix" >> "$GITHUB_OUTPUT"
-
-      - run: npm run typecheck
-      - run: npm test
+      - name: Work out version
+        id: plan
+        run: node scripts/release-plan.mjs
 
       - name: Package
-        run: npx vsce package --no-dependencies --out "${{ steps.version.outputs.vsix }}"
+        run: |
+          npm version "${{ steps.plan.outputs.version }}" --no-git-tag-version --allow-same-version
+          npx vsce package --no-dependencies --out "its-complicated-dbt-${{ steps.plan.outputs.version }}.vsix"
 
-      - name: Publish to Visual Studio Marketplace
-        run: npx vsce publish --oidc --packagePath "${{ steps.version.outputs.vsix }}"
-
-      - name: Attach .vsix to the GitHub Release
+      - name: Compare with previous release
+        id: compare
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" "${{ steps.version.outputs.vsix }}" --clobber
+          PREVIOUS: ${{ steps.plan.outputs.previous }}
+        run: |
+          release=true
+          if [ -n "$PREVIOUS" ]; then
+            url=$(gh api "repos/${{ github.repository }}/releases/tags/$PREVIOUS" \
+              --jq '[.assets[] | select(.name | endswith(".vsix"))][0].browser_download_url' 2>/dev/null || true)
+            if [ -n "$url" ] && curl -fsSL -o previous.vsix "$url"; then
+              if scripts/vsix-unchanged.sh previous.vsix "its-complicated-dbt-${{ steps.plan.outputs.version }}.vsix"; then
+                release=false
+                echo "::notice::Nothing users would see changed since $PREVIOUS (only tests, CI or tooling), so no release."
+              fi
+            fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.compare.outputs.release == 'true'
+        with:
+          name: release
+          path: |
+            its-complicated-dbt-${{ steps.plan.outputs.version }}.vsix
+            release-notes.md
+          if-no-files-found: error
+
+  publish:
+    name: Publish v${{ needs.plan.outputs.version }}
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    environment: marketplace
+    permissions:
+      contents: write # create the tag and GitHub Release
+      id-token: write # exchange the GitHub OIDC token for a Marketplace credential
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      VSIX: its-complicated-dbt-${{ needs.plan.outputs.version }}.vsix
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+
+      - name: Publish to Visual Studio Marketplace
+        # --skip-duplicate makes a re-run safe if the Marketplace step succeeded but the
+        # GitHub Release step below failed.
+        run: npx vsce publish --oidc --skip-duplicate --packagePath "$VSIX"
+
+      - name: Create tag and GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" "$VSIX" \
+            --target "${{ needs.plan.outputs.sha }}" \
+            --title "v$VERSION" \
+            --notes-file release-notes.md
