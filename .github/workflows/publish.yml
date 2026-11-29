@@ -1,0 +1,55 @@
+name: Publish
+
+# Publishes to the Visual Studio Marketplace when a GitHub Release is published.
+# Auth uses Marketplace Trusted Publishing (OIDC): no tokens are stored in GitHub.
+# The Marketplace policy must name this repository, this workflow file (publish.yml)
+# and the "marketplace" environment.
+
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to Marketplace
+    runs-on: ubuntu-latest
+    environment: marketplace
+    permissions:
+      contents: write # attach the .vsix to the GitHub Release
+      id-token: write # exchange the GitHub OIDC token for a Marketplace credential
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Check release tag matches package.json version
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="${GITHUB_REF_NAME}"
+          if [ "$tag" != "v$version" ]; then
+            echo "::error::Release tag '$tag' does not match package.json version 'v$version'. Bump the version or fix the tag."
+            exit 1
+          fi
+          echo "vsix=its-complicated-dbt-$version.vsix" >> "$GITHUB_OUTPUT"
+
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Package
+        run: npx vsce package --no-dependencies --out "${{ steps.version.outputs.vsix }}"
+
+      - name: Publish to Visual Studio Marketplace
+        run: npx vsce publish --oidc --packagePath "${{ steps.version.outputs.vsix }}"
+
+      - name: Attach .vsix to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "${{ steps.version.outputs.vsix }}" --clobber

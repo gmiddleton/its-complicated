@@ -67,6 +67,14 @@ Press **F5** in VS Code to launch an Extension Development Host with the bundled
 
 Install a packaged build with `code --install-extension its-complicated-dbt-0.1.0.vsix`.
 
+### Releasing
+
+Publishing is automated by `.github/workflows/publish.yml` using Marketplace Trusted Publishing (no tokens stored):
+
+1. Bump `version` in `package.json` (and `package-lock.json` via `npm version <x.y.z> --no-git-tag-version`) and update `CHANGELOG.md`; merge to `main`.
+2. On GitHub, create a release with tag `v<x.y.z>` (must match `package.json`) and publish it.
+3. The workflow typechecks, tests, packages, publishes to the Marketplace and attaches the `.vsix` to the release.
+
 ### Layout
 
 | Path | Purpose |
