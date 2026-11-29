@@ -16,7 +16,7 @@ semantic_models:
     entities:
       - name: order
         type: primary
-        expr: id
+        expr: order_id
     dimensions:
       - name: ordered_at
         type: time
@@ -29,7 +29,7 @@ semantic_models:
         expr: amount
       - name: order_count
         agg: count
-        expr: id
+        expr: order_id
 
 metrics:
   - name: revenue

@@ -7,7 +7,7 @@ const tests = process.argv.includes('--tests');
 const common = { bundle: true, sourcemap: !production, minify: production, logLevel: 'info' };
 
 const configs = tests
-  ? [{ ...common, entryPoints: ['test/core.test.ts'], outdir: 'out/test', platform: 'node', format: 'cjs', target: 'node18' }]
+  ? [{ ...common, entryPoints: ['test/core.test.ts', 'test/columns.test.ts'], outdir: 'out/test', platform: 'node', format: 'cjs', target: 'node18' }]
   : [
       {
         ...common,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+- Column-level lineage: the **Columns** toolbar button shows each node's columns; click a column to highlight its upstream and downstream columns. Derived from compiled SQL, so it needs a manifest from `dbt compile`, `dbt run` or `dbt build`; after `dbt parse` a warning is shown instead.
+- Nodes (and column cards) can be dragged around; slightly roomier default spacing.
+
 ## 0.2.0
 - The graph now shows only the lineage (upstream and downstream) of the node selected in the search box; nothing is drawn until something is selected.
 - Clicking a node selects it; the model open in the editor is selected automatically (toggle with the ⦿ toolbar button or `dbtLineage.followActiveEditor`).

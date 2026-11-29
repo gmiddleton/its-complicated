@@ -4,6 +4,7 @@ import { resolveNodeForFile } from './core';
 import { LineageHost, LineagePanel, LineageViewProvider } from './lineageWebview';
 import { DbtProject, LoadedManifest, ProjectRegistry, CASE_INSENSITIVE } from './projects';
 import { FromWebview, ProjectInfo, ToWebview } from './protocol';
+import type { NodeColumns } from './types';
 
 const MODEL_FILE_RE = /\.(sql|py|csv)$/i;
 
@@ -43,6 +44,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('dbtLineage.runParse', () => controller.runParse()),
     // Internal: used by the integration tests.
     vscode.commands.registerCommand('dbtLineage._state', () => controller.debugState()),
+    vscode.commands.registerCommand('dbtLineage._columns', (ids: string[]) => controller.debugColumns(ids)),
   );
 
   void registry.refresh().then(() => controller.schedule({ reveal: true }));
@@ -69,7 +71,9 @@ class LineageController implements vscode.Disposable {
   private timer: NodeJS.Timeout | undefined;
   private pendingReveal = false;
   private seq = 0;
-  private lastMessage: { type: string; title?: string; nodes?: number; focusId?: string; notice?: string } | undefined;
+  private lastMessage:
+    | { type: string; title?: string; nodes?: number; focusId?: string; notice?: string; columnsAvailable?: boolean }
+    | undefined;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -131,6 +135,11 @@ class LineageController implements vscode.Disposable {
     };
   }
 
+  async debugColumns(ids: string[]): Promise<Record<string, NodeColumns> | undefined> {
+    const lineage = this.loaded && (await this.registry.columnLineage(this.loaded));
+    return lineage ? Object.fromEntries(ids.map((id) => [id, lineage.get(id)])) : undefined;
+  }
+
   dispose(): void {
     if (this.timer) {
       clearTimeout(this.timer);
@@ -187,6 +196,9 @@ class LineageController implements vscode.Disposable {
         break;
       case 'refresh':
         void this.refresh();
+        break;
+      case 'getColumns':
+        void this.sendColumns(host, msg.key, msg.ids);
         break;
     }
   }
@@ -334,7 +346,7 @@ class LineageController implements vscode.Disposable {
     }
 
     const focusChanged = previousFocus !== this.focusId;
-    this.lastMessage = { type: 'graph', nodes: result.graph.nodes.length, focusId: this.focusId, notice };
+    this.lastMessage = { type: 'graph', nodes: result.graph.nodes.length, focusId: this.focusId, notice, columnsAvailable: result.compiled };
     for (const host of hosts) {
       if (host.graphKey !== result.key) {
         host.graphKey = result.key;
@@ -343,6 +355,7 @@ class LineageController implements vscode.Disposable {
           key: result.key,
           project: this.projectInfo(project, result.manifestPath, result),
           nodes: result.graph.nodes,
+          columnsAvailable: result.compiled,
           edges: result.graph.edges,
           focusId: this.focusId,
           notice,
@@ -350,6 +363,28 @@ class LineageController implements vscode.Disposable {
       } else {
         host.post({ type: 'focus', focusId: this.focusId, notice, reveal: opts.reveal || focusChanged });
       }
+    }
+  }
+
+  private async sendColumns(host: LineageHost, key: string, ids: string[]): Promise<void> {
+    const loaded = this.loaded;
+    if (!loaded || loaded.key !== key) {
+      return; // the graph changed meanwhile; the webview will ask again
+    }
+    try {
+      const lineage = await this.registry.columnLineage(loaded);
+      if (!lineage) {
+        return;
+      }
+      const started = Date.now();
+      const columns: Record<string, NodeColumns> = {};
+      for (const id of ids) {
+        columns[id] = lineage.get(id);
+      }
+      this.log.appendLine(`Column lineage for ${ids.length} node(s) in ${Date.now() - started} ms`);
+      host.post({ type: 'columns', key, columns });
+    } catch (err) {
+      this.log.appendLine(`Column lineage failed: ${err instanceof Error ? err.stack : err}`);
     }
   }
 

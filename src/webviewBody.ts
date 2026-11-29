@@ -11,6 +11,7 @@ export const WEBVIEW_BODY = /* html */ `
       <option value="full">Full lineage</option>
       <option value="direct">Direct parents/children</option>
     </select>
+    <button id="columns" class="toggle text" aria-pressed="false">Columns</button>
     <button id="follow" class="icon toggle" title="Follow the file open in the editor" aria-pressed="true">⦿</button>
     <button id="direction" class="icon" title="Toggle layout direction">⇄</button>
     <button id="fit" class="icon" title="Fit lineage to view">⤢</button>

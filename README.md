@@ -8,6 +8,8 @@ right and fitted to the panel.
 
 ![screenshot](media/screenshot.png)
 
+![column lineage](media/screenshot-columns.png)
+
 ## Features
 
 - **Search to show**: nothing is drawn until you pick something in the search box. Choose a suggestion (or type part
@@ -15,6 +17,13 @@ right and fitted to the panel.
 - **Follows the editor** (toggle with the ⦿ button or `dbtLineage.followActiveEditor`): opening a `.sql`, `.py`, `.csv`
   or snapshot file selects it. In YAML files (`sources.yml`, `schema.yml`, metrics, semantic models, exposures…) the
   entry under the **cursor** is selected.
+- **Column lineage** (toolbar **Columns** button): each node becomes a card listing its columns; click a column to
+  highlight the columns it is computed from (upstream) and the columns computed from it (downstream). Columns are traced
+  through CTEs, joins, aliases, expressions, aggregates, sub-queries, `select *` and `UNION`s by parsing each model's
+  **compiled** SQL, so it needs a manifest written by `dbt compile`, `dbt run` or `dbt build`. After plain `dbt parse`
+  the view shows model lineage only, with a warning. Seeds use their CSV header; sources use documented columns or
+  `catalog.json` (`dbt docs generate`) when present. Python models list columns without lineage.
+- **Drag nodes** (or whole column cards) to rearrange the layout; ⤢ fits the graph back into view.
 - **Explore**: click a node to show *its* lineage; double-click (or Ctrl/Cmd+click) to open its file. Switch between
   full lineage and direct parents/children only.
 - **Workspaces & single projects**: every `dbt_project.yml` in every workspace folder is discovered (nested/monorepo
@@ -85,6 +94,7 @@ Visual Studio Marketplace with Trusted Publishing (no tokens stored), tagged `vX
 | Path | Purpose |
 | --- | --- |
 | `src/core.ts` | Pure logic: manifest → graph, file → node resolution, project lookup (unit tested). |
+| `src/columnLineage.ts` | Column lineage from compiled SQL via `node-sql-parser` (unit tested). |
 | `src/projects.ts` | Project discovery, manifest loading/caching, package folder mapping. |
 | `src/extension.ts` | Activation, commands, editor tracking, webview messaging. |
 | `src/lineageWebview.ts` | Panel view + editor-tab hosts, HTML/CSP. |

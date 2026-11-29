@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import { parse as parseYaml } from 'yaml';
+import { ColumnLineage, columnContextFromManifest, isCompiledManifest } from './columnLineage';
 import {
   buildFileIndex,
   FileIndex,
@@ -29,6 +30,10 @@ export interface LoadedManifest {
   index: FileIndex;
   /** Changes whenever the graph shown to the user must be re-laid out. */
   key: string;
+  /** Written by dbt compile/run/build (models have compiled SQL), not just dbt parse. */
+  compiled: boolean;
+  /** Column lineage, created on first use. */
+  columns?: ColumnLineage;
 }
 
 const CASE_INSENSITIVE = process.platform === 'win32' || process.platform === 'darwin';
@@ -160,6 +165,7 @@ export class ProjectRegistry implements vscode.Disposable {
       const raw = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'));
       const graph = parseManifest(raw, { includeTests });
       const loaded: LoadedManifest = {
+        compiled: isCompiledManifest(raw),
         project,
         manifestPath,
         mtimeMs: stat.mtimeMs,
@@ -176,6 +182,39 @@ export class ProjectRegistry implements vscode.Disposable {
       this.log.appendLine(`Failed to read ${manifestPath}: ${err}`);
       return { error: `Could not parse manifest: ${err instanceof Error ? err.message : err}`, manifestPath };
     }
+  }
+
+  /**
+   * Column lineage for a compiled manifest. Re-reads manifest.json (and catalog.json
+   * next to it, if present) on first use so the full SQL is not kept in memory
+   * until column lineage is actually requested.
+   */
+  async columnLineage(loaded: LoadedManifest): Promise<ColumnLineage | undefined> {
+    if (!loaded.compiled) {
+      return undefined;
+    }
+    if (!loaded.columns) {
+      const raw = JSON.parse(await fs.promises.readFile(loaded.manifestPath, 'utf8'));
+      let catalog: unknown;
+      try {
+        catalog = JSON.parse(await fs.promises.readFile(path.join(path.dirname(loaded.manifestPath), 'catalog.json'), 'utf8'));
+      } catch {
+        // no catalog.json (dbt docs generate not run)
+      }
+      const project = loaded.project;
+      loaded.columns = new ColumnLineage({
+        ...columnContextFromManifest(raw, catalog),
+        readSeed: (node) => {
+          const file = node.originalFilePath && this.fileForNode(project, node.packageName, node.originalFilePath);
+          try {
+            return file ? fs.readFileSync(file, 'utf8').slice(0, 64 * 1024) : undefined;
+          } catch {
+            return undefined;
+          }
+        },
+      });
+    }
+    return loaded.columns;
   }
 
   invalidate(manifestFsPath?: string): void {

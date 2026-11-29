@@ -207,3 +207,11 @@ button.link:hover { background: none; text-decoration: underline; }
 }
 #hint { bottom: 24px; }
 @media (max-width: 1150px) { #legend { display: none; } }
+
+/* Columns toggle */
+button.text { font-size: 11px; height: 24px; padding: 0 8px; background: transparent; color: var(--vscode-foreground); }
+button.text:hover { background: var(--vscode-toolbar-hoverBackground); }
+button.toggle.warn { color: var(--vscode-editorWarning-foreground, #cca700); }
+button.toggle.warn::before { content: "⚠ "; }
+#details .d-warn { color: var(--vscode-editorWarning-foreground, #cca700); flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
+#notice { white-space: pre-line; }

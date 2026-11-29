@@ -74,6 +74,13 @@ async function run() {
       assert.strictEqual(s.lastMessage.nodes, 5);
     });
 
+    await t('column lineage: not offered for a dbt parse manifest', async () => {
+      await open('finance/models/fct_ledger.sql');
+      const s = await waitFor((s) => s.focusId === 'model.finance.fct_ledger' && s.lastMessage.type === 'graph', 'finance');
+      assert.strictEqual(s.lastMessage.columnsAvailable, false);
+      assert.strictEqual(await vscode.commands.executeCommand('dbtLineage._columns', ['model.finance.fct_ledger']), undefined);
+    });
+
     await t('missing manifest shows empty state, then reloads when it appears', async () => {
       const m = path.join(examples, 'finance/build/manifest.json');
       const backup = m + '.bak';
@@ -113,6 +120,17 @@ async function run() {
     await waitFor((s) => s.focusId === 'metric.shop.revenue', 'metric focus');
     editor.selection = new vscode.Selection(measureLine, 4, measureLine, 4);
     await waitFor((s) => s.focusId === 'semantic_model.shop.orders_sm', 'semantic model focus');
+  });
+
+  await t('column lineage: available for a compiled manifest and traced through SQL', async () => {
+    await open('shop/models/marts/customers.sql');
+    const s = await waitFor((s) => s.focusId === 'model.shop.customers' && s.lastMessage.type === 'graph', 'customers');
+    assert.strictEqual(s.lastMessage.columnsAvailable, true);
+    const cols = await vscode.commands.executeCommand('dbtLineage._columns', ['model.shop.customers', 'seed.shop.raw_payments']);
+    assert.strictEqual(cols['model.shop.customers'].status, 'parsed');
+    const ltv = cols['model.shop.customers'].columns.find((c) => c.name === 'lifetime_value');
+    assert.deepStrictEqual(ltv.deps, [{ node: 'model.shop.orders', column: 'amount' }]);
+    assert.deepStrictEqual(cols['seed.shop.raw_payments'].columns.map((c) => c.name), ['id', 'order_id', 'payment_method', 'amount']);
   });
 
   await t('file not in manifest shows a notice', async () => {

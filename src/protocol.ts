@@ -1,5 +1,6 @@
 /** Messages exchanged between the extension host and the lineage webview. */
 import type { LineageEdge, LineageNode } from './types';
+import type { NodeColumns } from './types';
 
 export interface ProjectInfo {
   name: string;
@@ -20,7 +21,10 @@ export type ToWebview =
       edges: LineageEdge[];
       focusId?: string;
       notice?: string;
+      /** Column lineage is only offered for manifests written by dbt compile/run/build. */
+      columnsAvailable: boolean;
     }
+  | { type: 'columns'; key: string; columns: Record<string, NodeColumns> }
   | { type: 'focus'; focusId?: string; notice?: string; reveal: boolean }
   | {
       type: 'empty';
@@ -34,6 +38,7 @@ export type ToWebview =
 export type FromWebview =
   | { type: 'ready' }
   | { type: 'open'; id: string }
+  | { type: 'getColumns'; key: string; ids: string[] }
   | { type: 'runParse' }
   | { type: 'selectProject' }
   | { type: 'refresh' };

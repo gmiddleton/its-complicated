@@ -87,8 +87,9 @@ test('resolves YAML entries using the cursor position', () => {
   assert.equal(at(lineOf(/- name: customers/)), 'source.shop.raw.customers');
   assert.equal(at(lineOf(/- name: customers/, crm)), 'source.shop.crm.customers');
   assert.equal(at(lineOf(/- name: accounts/)), 'source.shop.crm.accounts');
-  // Cursor on a column under raw.orders
-  assert.equal(at(lineOf(/- name: id/)), 'source.shop.raw.orders');
+  // Cursor on a column under raw.orders / raw.customers
+  assert.equal(at(lineOf(/- name: id/, lineOf(/- name: orders/))), 'source.shop.raw.orders');
+  assert.equal(at(lineOf(/- name: email/)), 'source.shop.raw.customers');
 
   const schema = fs.readFileSync(path.join(examples, 'shop/models/staging/schema.yml'), 'utf8').split('\n');
   const atSchema = (line: number) =>

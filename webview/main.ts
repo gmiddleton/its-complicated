@@ -2,6 +2,7 @@ import cytoscape, { Core, NodeSingular, ElementDefinition } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import type { LineageNode } from '../src/types';
 import type { FromWebview, ProjectInfo, ToWebview } from '../src/protocol';
+import type { NodeColumns } from '../src/types';
 
 cytoscape.use(dagre);
 
@@ -24,6 +25,8 @@ interface UiState {
   direction: 'LR' | 'TB';
   depth: 'full' | 'direct';
   follow: boolean;
+  /** Show columns and column-level lineage. */
+  columns?: boolean;
   /** true once the user changed a toolbar option; settings from VS Code no longer override. */
   userSet?: boolean;
   /** Last selection, per project root, restored when the webview is recreated. */
@@ -63,6 +66,14 @@ const DOWNSTREAM = '#f0a030';
 
 // Compact layout settings (pixels in graph space).
 const NODE_HEIGHT = 24;
+// Column cards: header with the node name, then one row per column.
+const HEADER_H = 24;
+const ROW_H = 18;
+const ROW_FONT = 10;
+const CARD_PAD = 5;
+const colId = (node: string, column: string) => `col\u0001${node}\u0001${column}`;
+const COLUMNS_NEED_COMPILE =
+  'Column lineage needs a manifest from dbt compile, dbt run or dbt build. This manifest is from dbt parse, so only model lineage is shown.';
 const FONT_SIZE = 11;
 const MAX_FIT_ZOOM = 1.4;
 const MIN_READABLE_ZOOM = 0.35;
@@ -73,6 +84,7 @@ const searchInput = $<HTMLInputElement>('search');
 const datalist = $<HTMLDataListElement>('node-names');
 const depthSelect = $<HTMLSelectElement>('depth');
 const followBtn = $<HTMLButtonElement>('follow');
+const columnsBtn = $<HTMLButtonElement>('columns');
 const noticeEl = $('notice');
 const detailsEl = $('details');
 const legendEl = $('legend');
@@ -88,6 +100,17 @@ let labelToId = new Map<string, string>();
 let editorFocusId: string | undefined;
 /** Node whose lineage is shown. */
 let selectedId: string | undefined;
+/** Key of the graph from the extension (changes when the manifest is reloaded). */
+let graphKey: string | undefined;
+/** Manifest was written by dbt compile/run/build, so column lineage can be computed. */
+let columnsAvailable = false;
+const columnsById = new Map<string, NodeColumns>();
+const pendingColumns = new Set<string>();
+/** Column whose lineage is highlighted (column mode). */
+let selectedColumn: { node: string; column: string } | undefined;
+/** Column mode is actually drawn (requested, available and loaded). */
+let columnView = false;
+let editorNotice: string | undefined;
 
 const cy: Core = cytoscape({
   container: $('cy'),
@@ -95,7 +118,7 @@ const cy: Core = cytoscape({
   minZoom: 0.05,
   maxZoom: 3,
   boxSelectionEnabled: false,
-  autoungrabify: true,
+  autoungrabify: false, // nodes can be dragged
   // Wheel zoom is handled below: Cytoscape's built-in wheel zoom is too sluggish.
   userZoomingEnabled: false,
 });
@@ -128,6 +151,8 @@ function cssVar(name: string, fallback: string): string {
 function buildStyle(): cytoscape.StylesheetJson {
   const fg = cssVar('--vscode-editor-foreground', '#cccccc');
   const focus = cssVar('--vscode-focusBorder', '#007fd4');
+  const widgetBg = cssVar('--vscode-editorWidget-background', '#252526');
+  const muted = cssVar('--vscode-descriptionForeground', '#9d9d9d');
   return [
     {
       selector: 'node',
@@ -194,6 +219,64 @@ function buildStyle(): cytoscape.StylesheetJson {
       selector: 'node.hover',
       style: { 'underlay-color': fg, 'underlay-opacity': 0.2, 'underlay-padding': 4 } as any,
     },
+    // ----- column mode -----
+    {
+      selector: 'node.card',
+      style: {
+        height: 'data(h)',
+        'text-valign': 'top',
+        'text-margin-y': HEADER_H / 2 + FONT_SIZE / 2 + 1,
+        'font-weight': 'bold',
+        'z-index': 1,
+      } as any,
+    },
+    {
+      selector: 'node.col',
+      style: {
+        shape: 'rectangle',
+        width: 'data(w)',
+        height: ROW_H - 2,
+        'background-color': widgetBg,
+        label: 'data(label)',
+        color: fg,
+        'font-size': ROW_FONT,
+        'font-weight': 'normal',
+        'text-valign': 'center',
+        'text-halign': 'center',
+        'text-margin-x': 'data(mx)',
+        'border-width': 0,
+        'underlay-opacity': 0,
+        events: 'no', // clicks and drags go to the card underneath
+        'z-index': 50,
+      } as any,
+    },
+    { selector: 'node.col.note', style: { 'font-style': 'italic', color: muted } as any },
+    { selector: 'node.col.row-hover', style: { 'background-color': focus, 'background-opacity': 0.25 } as any },
+    { selector: 'node.col.col-dim', style: { 'text-opacity': 0.4 } as any },
+    { selector: 'node.col.col-up', style: { 'background-color': UPSTREAM, 'background-opacity': 0.6 } as any },
+    { selector: 'node.col.col-down', style: { 'background-color': DOWNSTREAM, 'background-opacity': 0.6 } as any },
+    {
+      selector: 'node.col.col-sel',
+      style: { 'background-color': focus, 'background-opacity': 1, color: '#ffffff', 'font-weight': 'bold' } as any,
+    },
+    { selector: 'edge.faint', style: { 'line-opacity': 0.15, 'target-arrow-shape': 'none' } as any },
+    {
+      selector: 'edge.col-edge',
+      style: {
+        display: 'none',
+        'curve-style': 'bezier',
+        'source-endpoint': '90deg',
+        'target-endpoint': '270deg',
+        width: 1.6,
+        'line-opacity': 0.95,
+        'target-arrow-shape': 'triangle',
+        'arrow-scale': 0.6,
+        'z-index': 60,
+      } as any,
+    },
+    { selector: 'edge.col-edge.on', style: { display: 'element' } as any },
+    { selector: 'edge.col-edge.up', style: { 'line-color': UPSTREAM, 'target-arrow-color': UPSTREAM } as any },
+    { selector: 'edge.col-edge.down', style: { 'line-color': DOWNSTREAM, 'target-arrow-color': DOWNSTREAM } as any },
   ];
 }
 
@@ -207,14 +290,21 @@ new MutationObserver(() => cy.style(buildStyle())).observe(document.body, {
 /* ------------------------------------------------------------------ */
 
 const measureCtx = document.createElement('canvas').getContext('2d')!;
-function textWidth(s: string, bold = false): number {
-  measureCtx.font = `${bold ? 'bold ' : ''}${FONT_SIZE}px ${cssVar('--vscode-font-family', 'sans-serif')}`;
+function textWidth(s: string, bold = false, size = FONT_SIZE): number {
+  measureCtx.font = `${bold ? 'bold ' : ''}${size}px ${cssVar('--vscode-font-family', 'sans-serif')}`;
   return measureCtx.measureText(s).width;
 }
 
 function loadGraph(msg: Extract<ToWebview, { type: 'graph' }>): void {
   const sameProject = currentProject?.root === msg.project.root;
   currentProject = msg.project;
+  if (graphKey !== msg.key) {
+    columnsById.clear();
+    pendingColumns.clear();
+    selectedColumn = undefined;
+  }
+  graphKey = msg.key;
+  columnsAvailable = msg.columnsAvailable;
   nodesById = new Map(msg.nodes.map((n) => [n.id, n]));
   parentsOf = new Map();
   childrenOf = new Map();
@@ -230,7 +320,9 @@ function loadGraph(msg: Extract<ToWebview, { type: 'graph' }>): void {
   updateProjectButton();
   populateSearch(msg.nodes);
   hideOverlay();
-  setNotice(msg.notice);
+  editorNotice = msg.notice;
+  refreshNotice();
+  syncToolbar();
 
   // Keep the current selection across manifest reloads; otherwise restore the
   // last selection for this project, or follow the editor.
@@ -277,6 +369,7 @@ function walk(start: string, next: Map<string, string[]>, depth: number): Set<st
 
 function select(id: string | undefined, opts: { fromSearch: boolean }): void {
   selectedId = id && nodesById.has(id) ? id : undefined;
+  selectedColumn = undefined;
   if (currentProject) {
     ui.selected = { ...(ui.selected ?? {}), [currentProject.root]: selectedId ?? '' };
     saveState();
@@ -290,6 +383,7 @@ function select(id: string | undefined, opts: { fromSearch: boolean }): void {
 function render(): void {
   cy.stop();
   cy.elements().remove();
+  columnView = false;
   if (!selectedId) {
     showHint();
     detailsEl.hidden = true;
@@ -303,21 +397,36 @@ function render(): void {
   const down = walk(selectedId, childrenOf, depth);
   const shown = new Set<string>([selectedId, ...up, ...down]);
 
+  // Column mode needs the columns of every node shown; ask the extension for any
+  // that are missing and draw the model-level graph until they arrive.
+  if (ui.columns && columnsAvailable && graphKey) {
+    const missing = [...shown].filter((id) => !columnsById.has(id) && !pendingColumns.has(id));
+    if (missing.length) {
+      missing.forEach((id) => pendingColumns.add(id));
+      vscode.postMessage({ type: 'getColumns', key: graphKey, ids: missing });
+    }
+    columnView = [...shown].every((id) => columnsById.has(id));
+  }
+
   const elements: ElementDefinition[] = [];
   for (const id of shown) {
     const n = nodesById.get(id)!;
     const isSelected = id === selectedId;
-    elements.push({
-      group: 'nodes',
-      data: {
-        id,
-        label: n.label,
-        resourceType: n.resourceType,
-        color: TYPE_COLORS[n.resourceType] ?? '#5d6b80',
-        w: Math.ceil(textWidth(n.label, isSelected)) + 18,
-      },
-      classes: isSelected ? 'selected-node' : up.has(id) ? 'upstream' : 'downstream',
-    });
+    const role = isSelected ? 'selected-node' : up.has(id) ? 'upstream' : 'downstream';
+    const data: Record<string, unknown> = {
+      id,
+      label: n.label,
+      resourceType: n.resourceType,
+      color: TYPE_COLORS[n.resourceType] ?? '#5d6b80',
+      w: Math.ceil(textWidth(n.label, isSelected)) + 18,
+    };
+    if (columnView) {
+      const rows = rowsFor(id);
+      const rowWidth = Math.max(0, ...rows.map((r) => textWidth(r.label, false, ROW_FONT)));
+      data.w = Math.ceil(Math.max(textWidth(n.label, true) + 24, rowWidth + 22, 110));
+      data.h = HEADER_H + rows.length * ROW_H + (rows.length ? CARD_PAD : 0);
+    }
+    elements.push({ group: 'nodes', data, classes: `${role}${columnView ? ' card' : ''}` });
   }
   // Every dependency between the nodes shown (the induced subgraph), so that the
   // picture is accurate; edges along the selected node's lineage are coloured.
@@ -332,30 +441,113 @@ function render(): void {
       elements.push({
         group: 'edges',
         data: { id: `e${i++}`, source, target },
-        classes: isUp ? 'up' : isDown ? 'down' : '',
+        classes: `model-edge ${isUp ? 'up' : isDown ? 'down' : ''}`,
       });
     }
   }
   cy.add(elements);
+  if (columnView) {
+    addColumnRows(shown);
+  }
   populateLegend();
   layout();
+  applyColumnHighlight();
   showDetails(selectedId);
+  refreshNotice();
+}
+
+interface Row {
+  label: string;
+  column?: string;
+}
+
+/** Rows of a column card: its columns, or a note when nothing is known. */
+function rowsFor(id: string): Row[] {
+  const info = columnsById.get(id);
+  if (!info) {
+    return [];
+  }
+  if (info.columns.length) {
+    return info.columns.map((c) => ({ label: c.name, column: c.name }));
+  }
+  const type = nodesById.get(id)?.resourceType;
+  return ['model', 'seed', 'snapshot', 'source', 'analysis'].includes(type ?? '') ? [{ label: 'no column information' }] : [];
+}
+
+function addColumnRows(shown: Set<string>): void {
+  const elements: ElementDefinition[] = [];
+  for (const id of shown) {
+    const card = cy.getElementById(id);
+    const w = card.data('w') as number;
+    rowsFor(id).forEach((row, idx) => {
+      const tw = textWidth(row.label, false, ROW_FONT);
+      elements.push({
+        group: 'nodes',
+        data: {
+          id: row.column ? colId(id, row.column) : `note\u0001${id}`,
+          label: row.label,
+          card: id,
+          column: row.column,
+          idx,
+          w: w - 8,
+          mx: -(w - 8) / 2 + 6 + tw / 2, // left-align the label
+        },
+        classes: row.column ? 'col' : 'col note',
+        grabbable: false,
+        selectable: false,
+      });
+    });
+  }
+  // Column-to-column edges (hidden until a column is selected).
+  let i = 0;
+  for (const id of shown) {
+    for (const c of columnsById.get(id)?.columns ?? []) {
+      for (const d of c.deps) {
+        if (shown.has(d.node) && columnsById.get(d.node)?.columns.some((x) => x.name === d.column)) {
+          elements.push({
+            group: 'edges',
+            data: { id: `c${i++}`, source: colId(d.node, d.column), target: colId(id, c.name) },
+            classes: 'col-edge',
+          });
+        }
+      }
+    }
+  }
+  cy.add(elements);
+  cy.edges('.model-edge').addClass('faint');
+}
+
+/** Put each card's rows under its header (after layout or while dragging). */
+function positionRows(cards = cy.nodes('.card')): void {
+  cy.batch(() => {
+    cards.forEach((card) => {
+      const p = card.position();
+      const top = p.y - (card.data('h') as number) / 2 + HEADER_H;
+      cy.nodes('.col')
+        .filter((r) => r.data('card') === card.id())
+        .forEach((r) => {
+          r.position({ x: p.x, y: top + (r.data('idx') as number) * ROW_H + ROW_H / 2 });
+        });
+    });
+  });
 }
 
 function layout(): void {
-  const count = cy.nodes().length;
   const lr = ui.direction === 'LR';
-  cy.layout({
+  const eles = cy.elements().not('.col, .col-edge');
+  eles.layout({
     name: 'dagre',
     rankDir: ui.direction,
-    // Tight spacing: nodes sit close together so less panning is needed.
-    nodeSep: lr ? 6 : 14,
-    rankSep: lr ? 36 : 34,
-    edgeSep: 4,
-    ranker: count > 1500 ? 'longest-path' : 'network-simplex',
+    nodeSep: columnView ? 22 : lr ? 12 : 24,
+    rankSep: columnView ? 80 : lr ? 60 : 50,
+    edgeSep: 6,
+    ranker: eles.nodes().length > 1500 ? 'longest-path' : 'network-simplex',
     animate: false,
     fit: false,
   } as any).run();
+  if (columnView) {
+    positionRows();
+  }
   fitLineage(false);
 }
 
@@ -382,28 +574,144 @@ function fitLineage(animate: boolean): void {
   }
 }
 
+/** Row of a card under a graph position, if any. */
+function rowAt(card: NodeSingular, y: number | undefined): NodeSingular | undefined {
+  if (!columnView || !card.hasClass('card') || y === undefined) {
+    return undefined;
+  }
+  const rel = y - (card.position().y - (card.data('h') as number) / 2) - HEADER_H;
+  if (rel < 0) {
+    return undefined;
+  }
+  const idx = Math.floor(rel / ROW_H);
+  const row = cy.nodes('.col').filter((r) => r.data('card') === card.id() && r.data('idx') === idx);
+  return row.nonempty() ? (row[0] as NodeSingular) : undefined;
+}
+
+/** Upstream/downstream columns of a column, across the nodes whose columns are loaded. */
+function columnLineage(node: string, column: string): { up: Set<string>; down: Set<string> } {
+  const key = (n: string, c: string) => `${n}\u0001${c}`;
+  const depsOf = new Map<string, string[]>();
+  const usedBy = new Map<string, string[]>();
+  for (const [id, info] of columnsById) {
+    for (const c of info.columns) {
+      const k = key(id, c.name);
+      const ds = c.deps.map((d) => key(d.node, d.column));
+      depsOf.set(k, ds);
+      ds.forEach((d) => push(usedBy, d, k));
+    }
+  }
+  const walkCols = (start: string, next: Map<string, string[]>) => {
+    const seen = new Set<string>();
+    const stack = [start];
+    while (stack.length) {
+      for (const n of next.get(stack.pop()!) ?? []) {
+        if (!seen.has(n)) {
+          seen.add(n);
+          stack.push(n);
+        }
+      }
+    }
+    return seen;
+  };
+  const start = key(node, column);
+  return { up: walkCols(start, depsOf), down: walkCols(start, usedBy) };
+}
+
+function applyColumnHighlight(): void {
+  cy.batch(() => {
+    cy.nodes('.col').removeClass('col-sel col-up col-down col-dim');
+    cy.edges('.col-edge').removeClass('on up down');
+    if (!columnView || !selectedColumn || cy.getElementById(colId(selectedColumn.node, selectedColumn.column)).empty()) {
+      return;
+    }
+    const { up, down } = columnLineage(selectedColumn.node, selectedColumn.column);
+    const sel = `${selectedColumn.node}\u0001${selectedColumn.column}`;
+    const keyOf = (r: NodeSingular) => `${r.data('card')}\u0001${r.data('column')}`;
+    cy.nodes('.col').forEach((r) => {
+      const k = keyOf(r as NodeSingular);
+      r.addClass(k === sel ? 'col-sel' : up.has(k) ? 'col-up' : down.has(k) ? 'col-down' : 'col-dim');
+    });
+    cy.edges('.col-edge').forEach((e) => {
+      const s = keyOf(e.source() as NodeSingular);
+      const t = keyOf(e.target() as NodeSingular);
+      if ((up.has(s) || s === sel) && (up.has(t) || t === sel)) {
+        e.addClass('on up');
+      } else if ((down.has(s) || s === sel) && (down.has(t) || t === sel)) {
+        e.addClass('on down');
+      }
+    });
+  });
+}
+
+let hoverRow: NodeSingular | undefined;
+function setHoverRow(row: NodeSingular | undefined): void {
+  if (hoverRow === row) {
+    return;
+  }
+  hoverRow?.removeClass('row-hover');
+  hoverRow = row;
+  row?.addClass('row-hover');
+}
+
 function wireEvents(c: Core): void {
   c.on('tap', 'node', (evt) => {
-    const id = (evt.target as NodeSingular).id();
+    const card = evt.target as NodeSingular;
+    const id = card.id();
     const oe = evt.originalEvent as MouseEvent | undefined;
     if (oe && (oe.ctrlKey || oe.metaKey)) {
       vscode.postMessage({ type: 'open', id });
+      return;
+    }
+    const row = rowAt(card, evt.position?.y);
+    if (row) {
+      const column = row.data('column') as string | undefined;
+      if (column) {
+        const same = selectedColumn?.node === id && selectedColumn.column === column;
+        selectedColumn = same ? undefined : { node: id, column };
+        applyColumnHighlight();
+        showColumnDetails(id, column);
+      }
       return;
     }
     if (id !== selectedId) {
       select(id, { fromSearch: false });
     }
   });
+  c.on('tap', (evt) => {
+    if (evt.target === c && selectedColumn) {
+      selectedColumn = undefined;
+      applyColumnHighlight();
+      showDetails(selectedId);
+    }
+  });
   c.on('dbltap', 'node', (evt) => vscode.postMessage({ type: 'open', id: (evt.target as NodeSingular).id() }));
+  c.on('drag', 'node.card', (evt) => positionRows(evt.target));
   c.on('mouseover', 'node', (evt) => {
     const n = evt.target as NodeSingular;
     n.addClass('hover');
     showDetails(n.id());
     document.body.style.cursor = 'pointer';
   });
+  c.on('mousemove', 'node.card', (evt) => {
+    const card = evt.target as NodeSingular;
+    const row = rowAt(card, evt.position?.y);
+    setHoverRow(row);
+    const column = row?.data('column') as string | undefined;
+    if (column) {
+      showColumnDetails(card.id(), column);
+    } else {
+      showDetails(card.id());
+    }
+  });
   c.on('mouseout', 'node', (evt) => {
     (evt.target as NodeSingular).removeClass('hover');
-    showDetails(selectedId);
+    setHoverRow(undefined);
+    if (selectedColumn) {
+      showColumnDetails(selectedColumn.node, selectedColumn.column);
+    } else {
+      showDetails(selectedId);
+    }
     document.body.style.cursor = '';
   });
 }
@@ -515,6 +823,14 @@ function showDetails(id: string | undefined): void {
     open.onclick = () => vscode.postMessage({ type: 'open', id: n.id });
     detailsEl.appendChild(open);
   }
+  const columnNote = columnView ? columnsById.get(n.id)?.message : undefined;
+  if (columnNote) {
+    const warn = document.createElement('span');
+    warn.className = 'd-item d-warn';
+    warn.textContent = `⚠ ${columnNote}`;
+    warn.title = 'Column lineage';
+    detailsEl.appendChild(warn);
+  }
   // Full details in the tooltip, so the bar stays one line.
   detailsEl.title = [
     `${TYPE_LABELS[n.resourceType] ?? n.resourceType}: ${n.label}`,
@@ -530,6 +846,47 @@ function showDetails(id: string | undefined): void {
 function setNotice(text: string | undefined): void {
   noticeEl.hidden = !text;
   noticeEl.textContent = text ?? '';
+}
+
+/** Notices: the editor's (file not in manifest) and the column-lineage warning. */
+function refreshNotice(): void {
+  const columnsWarning = ui.columns && !columnsAvailable && nodesById.size > 0 ? `⚠ ${COLUMNS_NEED_COMPILE}` : undefined;
+  setNotice([editorNotice, columnsWarning].filter(Boolean).join('\n') || undefined);
+}
+
+function showColumnDetails(node: string, column: string): void {
+  const n = nodesById.get(node);
+  const info = columnsById.get(node);
+  const col = info?.columns.find((c) => c.name === column);
+  if (!n || !col) {
+    showDetails(node);
+    return;
+  }
+  const { down } = columnLineage(node, column);
+  detailsEl.innerHTML = '';
+  const badge = document.createElement('span');
+  badge.className = 'badge';
+  badge.style.background = '#5d6b80';
+  badge.textContent = 'Column';
+  const name = document.createElement('strong');
+  name.textContent = `${n.label}.${column}`;
+  detailsEl.append(badge, name);
+  const from = col.deps.map((d) => `${nodesById.get(d.node)?.label ?? d.node}.${d.column}`);
+  const item = (text: string, title: string) => {
+    const span = document.createElement('span');
+    span.className = 'd-item';
+    span.textContent = text;
+    span.title = title;
+    detailsEl.appendChild(span);
+  };
+  if (info?.status === 'parsed') {
+    item(from.length ? `← ${from.join(', ')}` : '← no upstream columns (computed or constant)', 'Computed from');
+  } else {
+    item('lineage unknown', info?.message ?? 'Column names only');
+  }
+  item(`→ used by ${down.size} column${down.size === 1 ? '' : 's'} downstream`, 'Downstream columns');
+  detailsEl.title = from.length ? `${n.label}.${column}\n← ${from.join('\n← ')}` : `${n.label}.${column}`;
+  detailsEl.hidden = false;
 }
 
 function showOverlay(title: string, detail: string, actions: Array<'parse' | 'selectProject' | 'refresh'>): void {
@@ -579,6 +936,13 @@ function findNode(query: string): string | undefined {
 /* ------------------------------------------------------------------ */
 
 function syncToolbar(): void {
+  columnsBtn.setAttribute('aria-pressed', String(!!ui.columns));
+  columnsBtn.classList.toggle('warn', !columnsAvailable && nodesById.size > 0);
+  columnsBtn.title = !columnsAvailable && nodesById.size > 0
+    ? `Column lineage unavailable: ${COLUMNS_NEED_COMPILE}`
+    : ui.columns
+      ? 'Showing columns: click a column to see its lineage (click to hide columns)'
+      : 'Show columns and column-level lineage';
   depthSelect.value = ui.depth;
   followBtn.setAttribute('aria-pressed', String(ui.follow));
   followBtn.title = ui.follow
@@ -603,6 +967,13 @@ depthSelect.onchange = () => {
   ui.userSet = true;
   saveState();
   render();
+};
+columnsBtn.onclick = () => {
+  ui.columns = !ui.columns;
+  saveState();
+  syncToolbar();
+  render();
+  refreshNotice();
 };
 followBtn.onclick = () => {
   ui.follow = !ui.follow;
@@ -674,8 +1045,21 @@ window.addEventListener('message', (event: MessageEvent<ToWebview>) => {
     case 'graph':
       loadGraph(msg);
       break;
+    case 'columns':
+      if (msg.key !== graphKey) {
+        break;
+      }
+      for (const [id, info] of Object.entries(msg.columns)) {
+        columnsById.set(id, info);
+        pendingColumns.delete(id);
+      }
+      if (ui.columns && selectedId && !columnView) {
+        render();
+      }
+      break;
     case 'focus': {
-      setNotice(msg.notice);
+      editorNotice = msg.notice;
+      refreshNotice();
       const changed = msg.focusId !== editorFocusId;
       editorFocusId = msg.focusId;
       if (ui.follow && msg.focusId && (changed || msg.reveal) && msg.focusId !== selectedId) {
@@ -693,6 +1077,11 @@ window.addEventListener('message', (event: MessageEvent<ToWebview>) => {
       labelToId.clear();
       searchInput.value = '';
       updateProjectButton();
+      editorNotice = undefined;
+      columnsAvailable = false;
+      columnsById.clear();
+      graphKey = undefined;
+      syncToolbar();
       setNotice(undefined);
       detailsEl.hidden = true;
       legendEl.hidden = true;

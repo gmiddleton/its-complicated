@@ -4,11 +4,27 @@ sources:
     schema: raw
     tables:
       - name: customers
+        columns:
+          - name: id
+          - name: first_name
+          - name: last_name
+          - name: email
       - name: orders
         columns:
           - name: id
             tests: [unique, not_null]
+          - name: customer_id
+          - name: order_date
+          - name: status
   - name: crm
     tables:
       - name: customers
+        columns:
+          - name: id
+          - name: company
+          - name: segment
       - name: accounts
+        columns:
+          - name: id
+          - name: account_manager
+          - name: region
