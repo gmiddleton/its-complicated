@@ -190,7 +190,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@types/cytoscape": "^3.21.9",
+    "@types/cytoscape": "^3.31.0",
     "@types/cytoscape-dagre": "^2.3.4",
     "@types/node": "^20.19.43",
     "@types/vscode": "^1.85.0",
