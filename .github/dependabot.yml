@@ -1,0 +1,24 @@
+# Dependabot version updates. Every PR still needs code-owner approval (see the "Protect main" ruleset).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+      prefix-development: deps-dev
+    groups:
+      # One PR per week for all non-breaking updates instead of one PR per package.
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Must not be newer than engines.vscode in package.json, or `vsce package` fails.
+      # Bump both together when raising the minimum supported VS Code version.
+      - dependency-name: "@types/vscode"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # Keep in line with the Node.js version bundled in the minimum supported VS Code.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
