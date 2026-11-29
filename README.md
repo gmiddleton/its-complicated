@@ -1,6 +1,8 @@
-# dbt Lineage Graph (VS Code extension)
+# It's Complicated for dbt
 
-Shows the **entire dbt lineage graph** of the current project and **focuses on the model you are editing**:
+*Relationship status of every model in your dbt project: it's complicated.*
+
+A VS Code extension that shows the **entire dbt lineage graph** of the current project and **focuses on the model you are editing**:
 the active model is centered and highlighted, its upstream (blue) and downstream (orange) lineage stays lit,
 and everything else is dimmed but still visible.
 
@@ -15,21 +17,21 @@ and everything else is dimmed but still visible.
 - **Workspaces & single projects**: every `dbt_project.yml` in every workspace folder is discovered (nested/monorepo
   projects included). The graph always shows the project that contains the active file, using **that project's
   manifest**. When the active file is not in a dbt project, the last used project stays on screen. Use
-  *dbt Lineage: Select Project…* (or click the project name in the toolbar) to switch manually.
+  *It's Complicated: Select Project…* (or click the project name in the toolbar) to switch manually.
 - **Respects `target-path`** from `dbt_project.yml` and the `DBT_TARGET_PATH` environment variable; can be overridden
   with `dbtLineage.manifestPath`.
 - **Live reload**: the graph refreshes when `manifest.json` changes (after `dbt parse`, `dbt run`, …).
 - **Navigation**: click a node to highlight its lineage, double-click (or Ctrl/Cmd+click) to open its file
   (YAML-defined resources jump to their `name:` line). Search box to jump to any node.
 - Installed packages (`dbt_packages/`) are supported for both focusing and opening files.
-- Shown in the bottom panel (*dbt Lineage*) by default; drag it anywhere, or use *Open Lineage in Editor Tab* for a
+- Shown in the bottom panel (*It's Complicated*) by default; drag it anywhere, or use *Open Lineage in Editor Tab* for a
   full-size view.
 
 ## Usage
 
 1. Make sure the project has a manifest: run `dbt parse` (or any dbt command). If it is missing, the view offers a
    **Run dbt parse** button.
-2. Open a model and run **dbt Lineage: Show Lineage** (`Ctrl+Alt+L` / `Cmd+Alt+L`) or click the lineage icon in the
+2. Open a model and run **It's Complicated: Show Lineage** (`Ctrl+Alt+L` / `Cmd+Alt+L`) or click the lineage icon in the
    editor title bar.
 
 ## Settings
@@ -49,13 +51,13 @@ npm install
 npm run build        # bundles dist/extension.js and dist/webview.js
 npm test             # unit tests against the example manifests
 npm run test:integration  # launches a real VS Code (needs a display, e.g. xvfb-run) against examples/
-npm run package      # produces dbt-lineage-graph-<version>.vsix
+npm run package      # produces its-complicated-dbt-<version>.vsix
 ```
 
 Press **F5** in VS Code to launch an Extension Development Host with the bundled `examples/` workspace
 (two projects: `shop` with the default `target/`, `finance` with `target-path: build`).
 
-Install a packaged build with `code --install-extension dbt-lineage-graph-0.1.0.vsix`.
+Install a packaged build with `code --install-extension its-complicated-dbt-0.1.0.vsix`.
 
 ### Layout
 

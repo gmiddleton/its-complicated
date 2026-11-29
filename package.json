@@ -1,7 +1,7 @@
 {
-  "name": "dbt-lineage-graph",
-  "displayName": "dbt Lineage Graph",
-  "description": "Interactive dbt lineage graph for the whole project, focused on the model you are editing. Works with single projects and multi-root workspaces.",
+  "name": "its-complicated-dbt",
+  "displayName": "It's Complicated for dbt",
+  "description": "Interactive dbt lineage graph (DAG) for the whole project, focused on the model you are editing. Works with single dbt projects and multi-root workspaces.",
   "version": "0.1.0",
   "publisher": "local",
   "license": "MIT",
@@ -18,7 +18,11 @@
     "lineage",
     "dag",
     "data build tool",
-    "sql"
+    "sql",
+    "dbt lineage",
+    "dbt dag",
+    "dbt-core",
+    "lineage graph"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
@@ -29,7 +33,7 @@
       "panel": [
         {
           "id": "dbtLineage",
-          "title": "dbt Lineage",
+          "title": "It's Complicated",
           "icon": "media/lineage.svg"
         }
       ]
@@ -39,7 +43,7 @@
         {
           "type": "webview",
           "id": "dbtLineage.graph",
-          "name": "Lineage",
+          "name": "dbt Lineage",
           "icon": "media/lineage.svg"
         }
       ]
@@ -48,37 +52,37 @@
       {
         "command": "dbtLineage.show",
         "title": "Show Lineage",
-        "category": "dbt Lineage",
+        "category": "It's Complicated",
         "icon": "$(type-hierarchy)"
       },
       {
         "command": "dbtLineage.openInEditor",
         "title": "Open Lineage in Editor Tab",
-        "category": "dbt Lineage",
+        "category": "It's Complicated",
         "icon": "$(link-external)"
       },
       {
         "command": "dbtLineage.selectProject",
         "title": "Select Project…",
-        "category": "dbt Lineage",
+        "category": "It's Complicated",
         "icon": "$(folder-library)"
       },
       {
         "command": "dbtLineage.refresh",
         "title": "Reload Manifest",
-        "category": "dbt Lineage",
+        "category": "It's Complicated",
         "icon": "$(refresh)"
       },
       {
         "command": "dbtLineage.focusCurrent",
         "title": "Focus Current Model",
-        "category": "dbt Lineage",
+        "category": "It's Complicated",
         "icon": "$(target)"
       },
       {
         "command": "dbtLineage.runParse",
         "title": "Run dbt parse",
-        "category": "dbt Lineage",
+        "category": "It's Complicated",
         "icon": "$(play)"
       }
     ],
@@ -123,7 +127,7 @@
       }
     ],
     "configuration": {
-      "title": "dbt Lineage",
+      "title": "It's Complicated for dbt",
       "properties": {
         "dbtLineage.showTests": {
           "type": "boolean",

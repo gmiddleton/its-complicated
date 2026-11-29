@@ -29,7 +29,7 @@ export function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): s
   <meta http-equiv="Content-Security-Policy" content="${csp}" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="stylesheet" href="${style}" />
-  <title>dbt Lineage</title>
+  <title>It's Complicated</title>
 </head>
 <body>
   <div id="toolbar">
@@ -153,7 +153,7 @@ export class LineagePanel {
     }
     const panel = vscode.window.createWebviewPanel(
       'dbtLineage.panel',
-      'dbt Lineage',
+      "It's Complicated",
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       { ...webviewOptions(extensionUri), retainContextWhenHidden: true },
     );

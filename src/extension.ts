@@ -8,7 +8,7 @@ import { FromWebview, ProjectInfo, ToWebview } from './protocol';
 const MODEL_FILE_RE = /\.(sql|py|csv)$/i;
 
 export function activate(context: vscode.ExtensionContext): void {
-  const log = vscode.window.createOutputChannel('dbt Lineage');
+  const log = vscode.window.createOutputChannel("It's Complicated");
   const registry = new ProjectRegistry(log);
   const controller = new LineageController(context, registry, log);
   context.subscriptions.push(log, registry, controller);
@@ -365,7 +365,7 @@ class LineageController implements vscode.Disposable {
     if (view) {
       view.description = name;
     }
-    LineagePanel.current?.setTitle(name ? `dbt Lineage: ${name}` : 'dbt Lineage');
+    LineagePanel.current?.setTitle(name ? `It's Complicated: ${name}` : "It's Complicated");
   }
 
   async selectProject(): Promise<void> {
