@@ -1,0 +1,11 @@
+node_modules/
+dist/
+out/
+*.vsix
+examples/**/logs/
+examples/**/*.duckdb
+examples/**/target/*
+!examples/**/target/manifest.json
+examples/**/build/*
+!examples/**/build/manifest.json
+.vscode-test/

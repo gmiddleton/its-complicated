@@ -1,0 +1,4 @@
+version: 2
+sources:
+  - name: erp
+    tables: [{name: invoices}, {name: ledger}]

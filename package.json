@@ -1,0 +1,198 @@
+{
+  "name": "dbt-lineage-graph",
+  "displayName": "dbt Lineage Graph",
+  "description": "Interactive dbt lineage graph for the whole project, focused on the model you are editing. Works with single projects and multi-root workspaces.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Data Science",
+    "Other"
+  ],
+  "keywords": [
+    "dbt",
+    "lineage",
+    "dag",
+    "data build tool",
+    "sql"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/dbt_project.yml"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "dbtLineage",
+          "title": "dbt Lineage",
+          "icon": "media/lineage.svg"
+        }
+      ]
+    },
+    "views": {
+      "dbtLineage": [
+        {
+          "type": "webview",
+          "id": "dbtLineage.graph",
+          "name": "Lineage",
+          "icon": "media/lineage.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "dbtLineage.show",
+        "title": "Show Lineage",
+        "category": "dbt Lineage",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "dbtLineage.openInEditor",
+        "title": "Open Lineage in Editor Tab",
+        "category": "dbt Lineage",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "dbtLineage.selectProject",
+        "title": "Select Project…",
+        "category": "dbt Lineage",
+        "icon": "$(folder-library)"
+      },
+      {
+        "command": "dbtLineage.refresh",
+        "title": "Reload Manifest",
+        "category": "dbt Lineage",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "dbtLineage.focusCurrent",
+        "title": "Focus Current Model",
+        "category": "dbt Lineage",
+        "icon": "$(target)"
+      },
+      {
+        "command": "dbtLineage.runParse",
+        "title": "Run dbt parse",
+        "category": "dbt Lineage",
+        "icon": "$(play)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "dbtLineage.selectProject",
+          "when": "view == dbtLineage.graph",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dbtLineage.openInEditor",
+          "when": "view == dbtLineage.graph",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dbtLineage.runParse",
+          "when": "view == dbtLineage.graph",
+          "group": "overflow"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "dbtLineage.show",
+          "when": "dbtLineage.hasProjects && resourceExtname =~ /^\\.(sql|py|csv|yml|yaml)$/",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "dbtLineage.show",
+          "when": "dbtLineage.hasProjects"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "dbtLineage.show",
+        "key": "ctrl+alt+l",
+        "mac": "cmd+alt+l",
+        "when": "dbtLineage.hasProjects"
+      }
+    ],
+    "configuration": {
+      "title": "dbt Lineage",
+      "properties": {
+        "dbtLineage.showTests": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include data tests and unit tests as nodes in the graph."
+        },
+        "dbtLineage.layoutDirection": {
+          "type": "string",
+          "enum": [
+            "LR",
+            "TB"
+          ],
+          "enumDescriptions": [
+            "Left to right",
+            "Top to bottom"
+          ],
+          "default": "LR",
+          "description": "Default direction of the lineage layout."
+        },
+        "dbtLineage.highlight": {
+          "type": "string",
+          "enum": [
+            "full",
+            "direct"
+          ],
+          "enumDescriptions": [
+            "Highlight all ancestors and descendants",
+            "Highlight only direct parents and children"
+          ],
+          "default": "full",
+          "description": "How much lineage to highlight around the focused node."
+        },
+        "dbtLineage.manifestPath": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "Override the manifest location, relative to each dbt project root (or absolute). `${projectName}` is replaced with the project name. Leave empty to use `<target-path>/manifest.json` from `dbt_project.yml` (honours `DBT_TARGET_PATH`)."
+        },
+        "dbtLineage.parseCommand": {
+          "type": "string",
+          "default": "dbt parse",
+          "scope": "resource",
+          "description": "Command run (in the project folder) by \"Run dbt parse\" to (re)generate the manifest."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p webview",
+    "test": "node esbuild.mjs --tests && node --test out/test/core.test.js",
+    "package": "npm run typecheck && node esbuild.mjs --production && vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links",
+    "vscode:prepublish": "node esbuild.mjs --production",
+    "test:integration": "npm run build && node test/integration/runTest.js"
+  },
+  "dependencies": {
+    "cytoscape": "^3.35.0",
+    "cytoscape-dagre": "^4.1.0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/cytoscape": "^3.21.9",
+    "@types/cytoscape-dagre": "^2.3.4",
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.85.0",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  }
+}

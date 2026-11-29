@@ -1,0 +1,4 @@
+finance:
+  target: dev
+  outputs:
+    dev: {type: duckdb, path: finance.duckdb}

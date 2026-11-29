@@ -1,0 +1,6 @@
+version: 2
+exposures:
+  - name: weekly_dashboard
+    type: dashboard
+    owner: {name: Analytics, email: analytics@example.com}
+    depends_on: [ref('customers'), ref('orders')]

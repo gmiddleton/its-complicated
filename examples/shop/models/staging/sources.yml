@@ -1,0 +1,14 @@
+version: 2
+sources:
+  - name: raw
+    schema: raw
+    tables:
+      - name: customers
+      - name: orders
+        columns:
+          - name: id
+            tests: [unique, not_null]
+  - name: crm
+    tables:
+      - name: customers
+      - name: accounts

@@ -1,0 +1,10 @@
+version: 2
+models:
+  - name: stg_customers
+    description: Cleaned customers
+    columns:
+      - name: id
+        tests: [unique]
+  - name: stg_orders
+    description: Cleaned orders
+  - name: stg_payments
