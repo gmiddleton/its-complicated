@@ -27,6 +27,14 @@ and everything else is dimmed but still visible.
 - Shown in the bottom panel (*It's Complicated*) by default; drag it anywhere, or use *Open Lineage in Editor Tab* for a
   full-size view.
 
+## Install
+
+Search for **It's Complicated for dbt** in the VS Code Extensions view, or run:
+
+```bash
+code --install-extension gmiddleton.its-complicated-dbt
+```
+
 ## Usage
 
 1. Make sure the project has a manifest: run `dbt parse` (or any dbt command). If it is missing, the view offers a

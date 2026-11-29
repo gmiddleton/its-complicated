@@ -3,8 +3,21 @@
   "displayName": "It's Complicated for dbt",
   "description": "Interactive dbt lineage graph (DAG) for the whole project, focused on the model you are editing. Works with single dbt projects and multi-root workspaces.",
   "version": "0.1.0",
-  "publisher": "local",
+  "publisher": "gmiddleton",
   "license": "MIT",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#1b2540",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gmiddleton/its-complicated.git"
+  },
+  "bugs": {
+    "url": "https://github.com/gmiddleton/its-complicated/issues"
+  },
+  "homepage": "https://github.com/gmiddleton/its-complicated#readme",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -180,7 +193,7 @@
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p webview",
     "test": "node esbuild.mjs --tests && node --test out/test/core.test.js",
-    "package": "npm run typecheck && node esbuild.mjs --production && vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links",
+    "package": "npm run typecheck && node esbuild.mjs --production && vsce package --no-dependencies",
     "vscode:prepublish": "node esbuild.mjs --production",
     "test:integration": "npm run build && node test/integration/runTest.js"
   },
