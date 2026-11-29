@@ -6,7 +6,7 @@ export const WEBVIEW_BODY = /* html */ `
       <input id="search" type="search" placeholder="Search models, sources, seeds…" list="node-names" spellcheck="false" autocomplete="off" />
       <datalist id="node-names"></datalist>
     </div>
-    <div class="spacer"></div>
+    <div class="spacer"><span id="columns-status" hidden></span></div>
     <select id="depth" title="How much lineage to show">
       <option value="full">Full lineage</option>
       <option value="direct">Direct parents/children</option>

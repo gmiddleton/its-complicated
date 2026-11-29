@@ -85,6 +85,7 @@ const datalist = $<HTMLDataListElement>('node-names');
 const depthSelect = $<HTMLSelectElement>('depth');
 const followBtn = $<HTMLButtonElement>('follow');
 const columnsBtn = $<HTMLButtonElement>('columns');
+const columnsStatus = $('columns-status');
 const noticeEl = $('notice');
 const detailsEl = $('details');
 const legendEl = $('legend');
@@ -850,8 +851,8 @@ function setNotice(text: string | undefined): void {
 
 /** Notices: the editor's (file not in manifest) and the column-lineage warning. */
 function refreshNotice(): void {
-  const columnsWarning = ui.columns && !columnsAvailable && nodesById.size > 0 ? `⚠ ${COLUMNS_NEED_COMPILE}` : undefined;
-  setNotice([editorNotice, columnsWarning].filter(Boolean).join('\n') || undefined);
+  // (The column-lineage warning lives in the toolbar; see syncToolbar.)
+  setNotice(editorNotice);
 }
 
 function showColumnDetails(node: string, column: string): void {
@@ -935,14 +936,25 @@ function findNode(query: string): string | undefined {
 /* Toolbar                                                             */
 /* ------------------------------------------------------------------ */
 
+/** A manifest is loaded but was written by dbt parse, so column lineage cannot be offered. */
+function columnsUnavailable(): boolean {
+  return !columnsAvailable && nodesById.size > 0;
+}
+
 function syncToolbar(): void {
-  columnsBtn.setAttribute('aria-pressed', String(!!ui.columns));
-  columnsBtn.classList.toggle('warn', !columnsAvailable && nodesById.size > 0);
-  columnsBtn.title = !columnsAvailable && nodesById.size > 0
-    ? `Column lineage unavailable: ${COLUMNS_NEED_COMPILE}`
+  const unavailable = columnsUnavailable();
+  // Greyed out (not `disabled`, so the tooltip still shows on hover).
+  columnsBtn.setAttribute('aria-disabled', String(unavailable));
+  columnsBtn.classList.toggle('disabled', unavailable);
+  columnsBtn.setAttribute('aria-pressed', String(!!ui.columns && !unavailable));
+  columnsBtn.title = unavailable
+    ? `Column lineage unavailable.\n${COLUMNS_NEED_COMPILE}`
     : ui.columns
       ? 'Showing columns: click a column to see its lineage (click to hide columns)'
       : 'Show columns and column-level lineage';
+  columnsStatus.hidden = !unavailable;
+  columnsStatus.textContent = '⚠ Column lineage unavailable: run dbt compile, run or build (manifest is from dbt parse)';
+  columnsStatus.title = COLUMNS_NEED_COMPILE;
   depthSelect.value = ui.depth;
   followBtn.setAttribute('aria-pressed', String(ui.follow));
   followBtn.title = ui.follow
@@ -969,6 +981,9 @@ depthSelect.onchange = () => {
   render();
 };
 columnsBtn.onclick = () => {
+  if (columnsUnavailable()) {
+    return;
+  }
   ui.columns = !ui.columns;
   saveState();
   syncToolbar();

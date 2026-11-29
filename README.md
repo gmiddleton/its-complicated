@@ -21,7 +21,8 @@ right and fitted to the panel.
   highlight the columns it is computed from (upstream) and the columns computed from it (downstream). Columns are traced
   through CTEs, joins, aliases, expressions, aggregates, sub-queries, `select *` and `UNION`s by parsing each model's
   **compiled** SQL, so it needs a manifest written by `dbt compile`, `dbt run` or `dbt build`. After plain `dbt parse`
-  the view shows model lineage only, with a warning. Seeds use their CSV header; sources use documented columns or
+  the Columns button is greyed out (hover it for the reason) and a message in the toolbar says so; model lineage still
+  works. Seeds use their CSV header; sources use documented columns or
   `catalog.json` (`dbt docs generate`) when present. Python models list columns without lineage.
 - **Drag nodes** (or whole column cards) to rearrange the layout; ⤢ fits the graph back into view.
 - **Explore**: click a node to show *its* lineage; double-click (or Ctrl/Cmd+click) to open its file. Switch between
