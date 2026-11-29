@@ -197,6 +197,7 @@ class LineageController implements vscode.Disposable {
       type: 'settings',
       direction: cfg.get<'LR' | 'TB'>('layoutDirection', 'LR'),
       highlightDepth: cfg.get<'full' | 'direct'>('highlight', 'full'),
+      followActiveEditor: cfg.get<boolean>('followActiveEditor', true),
     };
   }
 

@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { FromWebview, ToWebview } from './protocol';
+import { WEBVIEW_BODY } from './webviewBody';
 
 /** A webview (sidebar/panel view or editor tab) showing the lineage graph. */
 export interface LineageHost {
@@ -32,33 +33,7 @@ export function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): s
   <title>It's Complicated</title>
 </head>
 <body>
-  <div id="toolbar">
-    <button id="project" class="project" title="Switch dbt project"></button>
-    <div class="search">
-      <input id="search" type="search" placeholder="Find node…" list="node-names" spellcheck="false" />
-      <datalist id="node-names"></datalist>
-    </div>
-    <div class="spacer"></div>
-    <select id="depth" title="Highlight">
-      <option value="full">Full lineage</option>
-      <option value="direct">Direct parents/children</option>
-    </select>
-    <button id="direction" class="icon" title="Toggle layout direction">⇄</button>
-    <button id="focus" class="icon" title="Center on selected model">◎</button>
-    <button id="fit" class="icon" title="Fit entire graph">⤢</button>
-    <button id="refresh" class="icon" title="Reload manifest">↻</button>
-  </div>
-  <div id="cy"></div>
-  <div id="notice" hidden></div>
-  <div id="details" hidden></div>
-  <div id="legend"></div>
-  <div id="overlay" hidden>
-    <div class="overlay-box">
-      <h2 id="overlay-title"></h2>
-      <p id="overlay-detail"></p>
-      <div id="overlay-actions"></div>
-    </div>
-  </div>
+${WEBVIEW_BODY}
   <script nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;

@@ -2,28 +2,28 @@
 
 *Relationship status of every model in your dbt project: it's complicated.*
 
-A VS Code extension that shows the **entire dbt lineage graph** of the current project and **focuses on the model you are editing**:
-the active model is centered and highlighted, its upstream (blue) and downstream (orange) lineage stays lit,
-and everything else is dimmed but still visible.
+A VS Code extension that shows the **lineage of whatever you pick** in a dbt project: the selected model, source, seed, snapshot, exposure,
+metric or semantic model plus everything upstream (blue) and downstream (orange), laid out compactly from left to
+right and fitted to the panel.
 
 ![screenshot](media/screenshot.png)
 
 ## Features
 
-- **Whole graph**: models, sources, seeds, snapshots, exposures, metrics, semantic models, saved queries and analyses
-  (tests optional) from `manifest.json`, laid out left→right (or top→bottom).
-- **Follows the editor**: switching to a `.sql`, `.py`, `.csv` or snapshot file focuses that node. In YAML files
-  (`sources.yml`, `schema.yml`, exposures…) the node under the **cursor** is focused.
+- **Search to show**: nothing is drawn until you pick something in the search box. Choose a suggestion (or type part
+  of a name and press Enter) to see its lineage; clear the box to clear the graph.
+- **Follows the editor** (toggle with the ⦿ button or `dbtLineage.followActiveEditor`): opening a `.sql`, `.py`, `.csv`
+  or snapshot file selects it. In YAML files (`sources.yml`, `schema.yml`, metrics, semantic models, exposures…) the
+  entry under the **cursor** is selected.
+- **Explore**: click a node to show *its* lineage; double-click (or Ctrl/Cmd+click) to open its file. Switch between
+  full lineage and direct parents/children only.
 - **Workspaces & single projects**: every `dbt_project.yml` in every workspace folder is discovered (nested/monorepo
-  projects included). The graph always shows the project that contains the active file, using **that project's
-  manifest**. When the active file is not in a dbt project, the last used project stays on screen. Use
-  *It's Complicated: Select Project…* (or click the project name in the toolbar) to switch manually.
+  projects included). The project that contains the active file is used, with **that project's manifest**. Click the
+  project name in the toolbar (or run *It's Complicated: Select Project…*) to switch manually.
 - **Respects `target-path`** from `dbt_project.yml` and the `DBT_TARGET_PATH` environment variable; can be overridden
   with `dbtLineage.manifestPath`.
 - **Live reload**: the graph refreshes when `manifest.json` changes (after `dbt parse`, `dbt run`, …).
-- **Navigation**: click a node to highlight its lineage, double-click (or Ctrl/Cmd+click) to open its file
-  (YAML-defined resources jump to their `name:` line). Search box to jump to any node.
-- Installed packages (`dbt_packages/`) are supported for both focusing and opening files.
+- Installed packages (`dbt_packages/`) are supported for both selecting and opening files.
 - Shown in the bottom panel (*It's Complicated*) by default; drag it anywhere, or use *Open Lineage in Editor Tab* for a
   full-size view.
 
@@ -48,7 +48,8 @@ code --install-extension gmiddleton.its-complicated-dbt
 | --- | --- | --- |
 | `dbtLineage.showTests` | `false` | Include data tests / unit tests as nodes. |
 | `dbtLineage.layoutDirection` | `LR` | `LR` (left→right) or `TB` (top→bottom). |
-| `dbtLineage.highlight` | `full` | Highlight all ancestors/descendants, or only direct parents/children. |
+| `dbtLineage.highlight` | `full` | Show all upstream/downstream nodes, or only direct parents/children. |
+| `dbtLineage.followActiveEditor` | `true` | Select the model open in the editor automatically. |
 | `dbtLineage.manifestPath` | `""` | Manifest location relative to each project root (or absolute). `${projectName}` is substituted. |
 | `dbtLineage.parseCommand` | `dbt parse` | Command used by *Run dbt parse*. |
 

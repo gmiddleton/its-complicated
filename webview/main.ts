@@ -13,14 +13,24 @@ declare function acquireVsCodeApi(): {
 
 const vscode = acquireVsCodeApi();
 
+/*
+ * The webview receives the whole project graph but only ever renders the lineage
+ * of ONE selected node: the node itself plus its upstream and downstream nodes.
+ * Nothing is drawn until something is selected (via the search box, a click on a
+ * node, or — when "follow" is on — the model open in the editor).
+ */
+
 interface UiState {
   direction: 'LR' | 'TB';
   depth: 'full' | 'direct';
+  follow: boolean;
+  /** true once the user changed a toolbar option; settings from VS Code no longer override. */
   userSet?: boolean;
+  /** Last selection, per project root, restored when the webview is recreated. */
+  selected?: Record<string, string>;
 }
 
-const saved = (vscode.getState() as UiState | undefined) ?? undefined;
-const ui: UiState = saved ?? { direction: 'LR', depth: 'full' };
+const ui: UiState = { direction: 'LR', depth: 'full', follow: true, ...(vscode.getState() as UiState | undefined) };
 
 const TYPE_COLORS: Record<string, string> = {
   model: '#2f6fbf',
@@ -29,7 +39,7 @@ const TYPE_COLORS: Record<string, string> = {
   snapshot: '#b8641e',
   exposure: '#b83b6e',
   metric: '#1f8a83',
-  semantic_model: '#1f7a8a',
+  semantic_model: '#46708f',
   saved_query: '#3a7f6a',
   analysis: '#5d6b80',
   test: '#6e6e6e',
@@ -51,25 +61,60 @@ const TYPE_LABELS: Record<string, string> = {
 const UPSTREAM = '#3d9df3';
 const DOWNSTREAM = '#f0a030';
 
+// Compact layout settings (pixels in graph space).
+const NODE_HEIGHT = 24;
+const FONT_SIZE = 11;
+const MAX_FIT_ZOOM = 1.4;
+const MIN_READABLE_ZOOM = 0.35;
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const projectBtn = $<HTMLButtonElement>('project');
 const searchInput = $<HTMLInputElement>('search');
 const datalist = $<HTMLDataListElement>('node-names');
 const depthSelect = $<HTMLSelectElement>('depth');
+const followBtn = $<HTMLButtonElement>('follow');
 const noticeEl = $('notice');
 const detailsEl = $('details');
 const legendEl = $('legend');
 const overlay = $('overlay');
+const hint = $('hint');
 
-let cy: Core | undefined;
-let currentKey: string | undefined;
 let currentProject: ProjectInfo | undefined;
-/** Node the extension says is "current" (from the active editor). */
-let editorFocusId: string | undefined;
-/** Node highlighted in the graph (editor focus, or something the user clicked). */
-let highlightId: string | undefined;
 let nodesById = new Map<string, LineageNode>();
-let layoutRunning = false;
+let parentsOf = new Map<string, string[]>();
+let childrenOf = new Map<string, string[]>();
+let labelToId = new Map<string, string>();
+/** Node the extension says is open in the editor. */
+let editorFocusId: string | undefined;
+/** Node whose lineage is shown. */
+let selectedId: string | undefined;
+
+const cy: Core = cytoscape({
+  container: $('cy'),
+  style: buildStyle(),
+  minZoom: 0.05,
+  maxZoom: 3,
+  boxSelectionEnabled: false,
+  autoungrabify: true,
+  // Wheel zoom is handled below: Cytoscape's built-in wheel zoom is too sluggish.
+  userZoomingEnabled: false,
+});
+wireEvents(cy);
+
+/** ~22% per mouse-wheel notch; trackpad pinch (ctrl+wheel, small deltas) scales smoothly. */
+const ZOOM_PER_PIXEL = 1.002;
+$('cy').addEventListener(
+  'wheel',
+  (e: WheelEvent) => {
+    e.preventDefault();
+    const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+    const level = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * Math.pow(ZOOM_PER_PIXEL, -delta)));
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    cy.stop();
+    cy.zoom({ level, renderedPosition: { x: e.clientX - rect.left, y: e.clientY - rect.top } });
+  },
+  { passive: false },
+);
 
 /* ------------------------------------------------------------------ */
 /* Theme                                                               */
@@ -83,95 +128,64 @@ function cssVar(name: string, fallback: string): string {
 function buildStyle(): cytoscape.StylesheetJson {
   const fg = cssVar('--vscode-editor-foreground', '#cccccc');
   const focus = cssVar('--vscode-focusBorder', '#007fd4');
-  const bg = cssVar('--vscode-editor-background', '#1e1e1e');
   return [
     {
       selector: 'node',
       style: {
         shape: 'round-rectangle',
         width: 'data(w)',
-        height: 30,
+        height: NODE_HEIGHT,
         'background-color': 'data(color)',
         label: 'data(label)',
         color: '#ffffff',
-        'font-size': 12,
+        'font-size': FONT_SIZE,
         'font-family': cssVar('--vscode-font-family', 'sans-serif'),
         'text-valign': 'center',
         'text-halign': 'center',
-        'min-zoomed-font-size': 6,
+        'min-zoomed-font-size': 5,
         'border-width': 0,
-        'transition-property': 'opacity',
-        'transition-duration': 150,
       } as any,
     },
-    {
-      selector: 'node[resourceType = "source"]',
-      style: { shape: 'cut-rectangle' } as any,
-    },
+    { selector: 'node[resourceType = "source"]', style: { shape: 'cut-rectangle' } as any },
+    { selector: 'node[resourceType = "semantic_model"]', style: { shape: 'hexagon' } as any },
     {
       selector: 'node[resourceType = "exposure"], node[resourceType = "metric"], node[resourceType = "saved_query"]',
       style: { shape: 'round-tag' } as any,
     },
     {
       selector: 'node[resourceType = "test"], node[resourceType = "unit_test"]',
-      style: { shape: 'ellipse', 'font-size': 10 } as any,
+      style: { shape: 'ellipse', 'font-size': 9 } as any,
     },
     {
       selector: 'edge',
       style: {
-        width: 1.4,
+        width: 1.3,
         'curve-style': 'bezier',
         'line-color': fg,
-        'line-opacity': 0.35,
+        'line-opacity': 0.3,
         'target-arrow-shape': 'triangle',
         'target-arrow-color': fg,
-        'arrow-scale': 0.8,
-        opacity: 1,
+        'arrow-scale': 0.7,
       } as any,
     },
-    { selector: '.dimmed', style: { opacity: 0.18 } as any },
-    { selector: 'edge.dimmed', style: { opacity: 0.08 } as any },
+    { selector: 'node.upstream', style: { 'border-width': 2, 'border-color': UPSTREAM } as any },
+    { selector: 'node.downstream', style: { 'border-width': 2, 'border-color': DOWNSTREAM } as any },
     {
-      selector: 'node.upstream',
-      style: { 'border-width': 2, 'border-color': UPSTREAM } as any,
+      selector: 'edge.up',
+      style: { 'line-color': UPSTREAM, 'target-arrow-color': UPSTREAM, 'line-opacity': 0.85, width: 1.8 } as any,
     },
     {
-      selector: 'node.downstream',
-      style: { 'border-width': 2, 'border-color': DOWNSTREAM } as any,
+      selector: 'edge.down',
+      style: { 'line-color': DOWNSTREAM, 'target-arrow-color': DOWNSTREAM, 'line-opacity': 0.85, width: 1.8 } as any,
     },
     {
-      selector: 'edge.hl-up',
+      selector: 'node.selected-node',
       style: {
-        'line-color': UPSTREAM,
-        'target-arrow-color': UPSTREAM,
-        'line-opacity': 0.95,
-        width: 2.4,
-        'z-index': 10,
-      } as any,
-    },
-    {
-      selector: 'edge.hl-down',
-      style: {
-        'line-color': DOWNSTREAM,
-        'target-arrow-color': DOWNSTREAM,
-        'line-opacity': 0.95,
-        width: 2.4,
-        'z-index': 10,
-      } as any,
-    },
-    {
-      // The model open in the editor, when the user has clicked elsewhere in the graph.
-      selector: 'node.editor-focus',
-      style: { 'border-width': 3, 'border-color': focus, 'border-style': 'double' } as any,
-    },
-    {
-      selector: 'node.focused',
-      style: {
-        'border-width': 4,
+        'border-width': 3,
         'border-color': focus,
         'underlay-color': focus,
         'underlay-opacity': 0.35,
-        'underlay-padding': 6,
+        'underlay-padding': 5,
         'font-weight': 'bold',
         'z-index': 20,
       } as any,
@@ -180,118 +194,192 @@ function buildStyle(): cytoscape.StylesheetJson {
       selector: 'node.hover',
       style: { 'underlay-color': fg, 'underlay-opacity': 0.2, 'underlay-padding': 4 } as any,
     },
-    {
-      selector: 'node.search-hit',
-      style: { 'border-width': 3, 'border-color': fg, 'border-style': 'dashed' } as any,
-    },
-    { selector: 'core', style: { 'active-bg-color': bg } as any },
   ];
 }
 
-new MutationObserver(() => cy?.style(buildStyle())).observe(document.body, {
+new MutationObserver(() => cy.style(buildStyle())).observe(document.body, {
   attributes: true,
   attributeFilter: ['class'],
 });
 
 /* ------------------------------------------------------------------ */
-/* Rendering                                                           */
+/* Graph data                                                          */
 /* ------------------------------------------------------------------ */
 
 const measureCtx = document.createElement('canvas').getContext('2d')!;
-function textWidth(s: string): number {
-  measureCtx.font = `12px ${cssVar('--vscode-font-family', 'sans-serif')}`;
+function textWidth(s: string, bold = false): number {
+  measureCtx.font = `${bold ? 'bold ' : ''}${FONT_SIZE}px ${cssVar('--vscode-font-family', 'sans-serif')}`;
   return measureCtx.measureText(s).width;
 }
 
-function renderGraph(msg: Extract<ToWebview, { type: 'graph' }>): void {
+function loadGraph(msg: Extract<ToWebview, { type: 'graph' }>): void {
   const sameProject = currentProject?.root === msg.project.root;
-  currentKey = msg.key;
   currentProject = msg.project;
-  editorFocusId = msg.focusId;
-  highlightId = msg.focusId;
   nodesById = new Map(msg.nodes.map((n) => [n.id, n]));
+  parentsOf = new Map();
+  childrenOf = new Map();
+  for (const e of msg.edges) {
+    push(parentsOf, e.target, e.source);
+    push(childrenOf, e.source, e.target);
+  }
+  labelToId = new Map();
+  for (const n of msg.nodes) {
+    labelToId.set(n.label, n.id);
+  }
+  editorFocusId = msg.focusId;
   updateProjectButton();
+  populateSearch(msg.nodes);
   hideOverlay();
   setNotice(msg.notice);
 
+  // Keep the current selection across manifest reloads; otherwise restore the
+  // last selection for this project, or follow the editor.
+  const remembered = ui.selected?.[msg.project.root];
+  const candidate =
+    (ui.follow && msg.focusId) ||
+    (sameProject && selectedId) ||
+    remembered ||
+    undefined;
+  select(candidate && nodesById.has(candidate) ? candidate : undefined, { fromSearch: false });
+}
+
+function push(map: Map<string, string[]>, key: string, value: string): void {
+  const list = map.get(key);
+  if (list) {
+    list.push(value);
+  } else {
+    map.set(key, [value]);
+  }
+}
+
+/** Walk the graph from `start` in one direction. depth = Infinity for full lineage. */
+function walk(start: string, next: Map<string, string[]>, depth: number): Set<string> {
+  const seen = new Set<string>();
+  let frontier = [start];
+  for (let d = 0; d < depth && frontier.length > 0; d++) {
+    const nextFrontier: string[] = [];
+    for (const id of frontier) {
+      for (const n of next.get(id) ?? []) {
+        if (!seen.has(n) && n !== start) {
+          seen.add(n);
+          nextFrontier.push(n);
+        }
+      }
+    }
+    frontier = nextFrontier;
+  }
+  return seen;
+}
+
+/* ------------------------------------------------------------------ */
+/* Selection & rendering                                               */
+/* ------------------------------------------------------------------ */
+
+function select(id: string | undefined, opts: { fromSearch: boolean }): void {
+  selectedId = id && nodesById.has(id) ? id : undefined;
+  if (currentProject) {
+    ui.selected = { ...(ui.selected ?? {}), [currentProject.root]: selectedId ?? '' };
+    saveState();
+  }
+  if (!opts.fromSearch) {
+    searchInput.value = selectedId ? nodesById.get(selectedId)!.label : '';
+  }
+  render();
+}
+
+function render(): void {
+  cy.stop();
+  cy.elements().remove();
+  if (!selectedId) {
+    showHint();
+    detailsEl.hidden = true;
+    legendEl.hidden = true;
+    return;
+  }
+  hint.hidden = true;
+
+  const depth = ui.depth === 'full' ? Infinity : 1;
+  const up = walk(selectedId, parentsOf, depth);
+  const down = walk(selectedId, childrenOf, depth);
+  const shown = new Set<string>([selectedId, ...up, ...down]);
+
   const elements: ElementDefinition[] = [];
-  for (const n of msg.nodes) {
+  for (const id of shown) {
+    const n = nodesById.get(id)!;
+    const isSelected = id === selectedId;
     elements.push({
       group: 'nodes',
       data: {
-        id: n.id,
+        id,
         label: n.label,
         resourceType: n.resourceType,
         color: TYPE_COLORS[n.resourceType] ?? '#5d6b80',
-        w: Math.max(60, Math.ceil(textWidth(n.label)) + 26),
+        w: Math.ceil(textWidth(n.label, isSelected)) + 18,
       },
+      classes: isSelected ? 'selected-node' : up.has(id) ? 'upstream' : 'downstream',
     });
   }
-  msg.edges.forEach((e, i) => elements.push({ group: 'edges', data: { id: `e${i}`, source: e.source, target: e.target } }));
-
-  const big = msg.nodes.length > 1200;
-  const previousViewport = sameProject && cy ? { zoom: cy.zoom(), pan: cy.pan() } : undefined;
-  cy?.destroy();
-  cy = cytoscape({
-    container: $('cy'),
-    elements,
-    style: buildStyle(),
-    wheelSensitivity: 0.25,
-    minZoom: 0.02,
-    maxZoom: 3,
-    boxSelectionEnabled: false,
-    autoungrabify: true,
-    textureOnViewport: big,
-    hideEdgesOnViewport: msg.nodes.length > 2500,
-    pixelRatio: big ? 1 : 'auto',
-  });
-  wireEvents(cy);
-  populateSearch(msg.nodes);
-  populateLegend(msg.nodes);
-
-  runLayout(() => {
-    applyHighlight();
-    if (highlightId && cy?.getElementById(highlightId).nonempty()) {
-      reveal(highlightId, false);
-    } else if (previousViewport) {
-      cy?.viewport(previousViewport);
-    } else {
-      cy?.fit(undefined, 30);
+  // Every dependency between the nodes shown (the induced subgraph), so that the
+  // picture is accurate; edges along the selected node's lineage are coloured.
+  let i = 0;
+  for (const source of shown) {
+    for (const target of childrenOf.get(source) ?? []) {
+      if (!shown.has(target)) {
+        continue;
+      }
+      const isUp = (up.has(source) || source === selectedId) && (up.has(target) || target === selectedId);
+      const isDown = (down.has(source) || source === selectedId) && (down.has(target) || target === selectedId);
+      elements.push({
+        group: 'edges',
+        data: { id: `e${i++}`, source, target },
+        classes: isUp ? 'up' : isDown ? 'down' : '',
+      });
     }
-    showDetails(highlightId);
-  });
+  }
+  cy.add(elements);
+  populateLegend();
+  layout();
+  showDetails(selectedId);
 }
 
-function runLayout(done: () => void): void {
-  if (!cy) {
+function layout(): void {
+  const count = cy.nodes().length;
+  const lr = ui.direction === 'LR';
+  cy.layout({
+    name: 'dagre',
+    rankDir: ui.direction,
+    // Tight spacing: nodes sit close together so less panning is needed.
+    nodeSep: lr ? 6 : 14,
+    rankSep: lr ? 36 : 34,
+    edgeSep: 4,
+    ranker: count > 1500 ? 'longest-path' : 'network-simplex',
+    animate: false,
+    fit: false,
+  } as any).run();
+  fitLineage(false);
+}
+
+/** Fit the whole lineage in view; if that makes it unreadably small, center on the selected node. */
+function fitLineage(animate: boolean): void {
+  if (cy.elements().empty()) {
     return;
   }
-  const count = cy.nodes().length;
-  layoutRunning = true;
-  if (count > 600) {
-    showOverlay(`Laying out ${count.toLocaleString()} nodes…`, '', []);
+  const pad = 20;
+  const bb = cy.elements().boundingBox({});
+  const w = cy.width();
+  const h = cy.height();
+  let zoom = Math.min((w - 2 * pad) / Math.max(bb.w, 1), (h - 2 * pad) / Math.max(bb.h, 1), MAX_FIT_ZOOM);
+  let center = { x: bb.x1 + bb.w / 2, y: bb.y1 + bb.h / 2 };
+  if (zoom < MIN_READABLE_ZOOM && selectedId) {
+    zoom = 0.7;
+    center = (cy.getElementById(selectedId) as NodeSingular).position();
   }
-  // Give the browser a frame to paint the overlay before blocking on layout.
-  setTimeout(() => {
-    if (!cy) {
-      return;
-    }
-    cy.layout({
-      name: 'dagre',
-      rankDir: ui.direction,
-      nodeSep: ui.direction === 'LR' ? 14 : 30,
-      rankSep: ui.direction === 'LR' ? 90 : 60,
-      edgeSep: 8,
-      ranker: count > 800 ? 'longest-path' : 'network-simplex',
-      animate: false,
-      fit: false,
-    } as any).run();
-    layoutRunning = false;
-    if (count > 600) {
-      hideOverlay();
-    }
-    done();
-  }, 16);
+  const viewport = { zoom, pan: { x: w / 2 - center.x * zoom, y: h / 2 - center.y * zoom } };
+  if (animate) {
+    cy.animate(viewport, { duration: 180, easing: 'ease-out-cubic' });
+  } else {
+    cy.viewport(viewport);
+  }
 }
 
 function wireEvents(c: Core): void {
@@ -302,110 +390,40 @@ function wireEvents(c: Core): void {
       vscode.postMessage({ type: 'open', id });
       return;
     }
-    highlightId = id;
-    applyHighlight();
-    showDetails(id);
-  });
-  c.on('dbltap', 'node', (evt) => vscode.postMessage({ type: 'open', id: (evt.target as NodeSingular).id() }));
-  c.on('tap', (evt) => {
-    if (evt.target === c) {
-      highlightId = undefined;
-      applyHighlight();
-      showDetails(undefined);
+    if (id !== selectedId) {
+      select(id, { fromSearch: false });
     }
   });
+  c.on('dbltap', 'node', (evt) => vscode.postMessage({ type: 'open', id: (evt.target as NodeSingular).id() }));
   c.on('mouseover', 'node', (evt) => {
     const n = evt.target as NodeSingular;
     n.addClass('hover');
-    if (!highlightId) {
-      showDetails(n.id());
-    }
+    showDetails(n.id());
     document.body.style.cursor = 'pointer';
   });
   c.on('mouseout', 'node', (evt) => {
     (evt.target as NodeSingular).removeClass('hover');
-    if (!highlightId) {
-      showDetails(undefined);
-    }
+    showDetails(selectedId);
     document.body.style.cursor = '';
   });
-}
-
-function lineage(node: NodeSingular) {
-  const full = ui.depth === 'full';
-  const up = full ? node.predecessors() : node.incomers();
-  const down = full ? node.successors() : node.outgoers();
-  return { up, down };
-}
-
-function applyHighlight(): void {
-  if (!cy) {
-    return;
-  }
-  const c = cy;
-  c.batch(() => {
-    c.elements().removeClass('dimmed upstream downstream hl-up hl-down focused editor-focus');
-    if (editorFocusId) {
-      c.getElementById(editorFocusId).addClass('editor-focus');
-    }
-    if (!highlightId) {
-      return;
-    }
-    const node = c.getElementById(highlightId);
-    if (node.empty()) {
-      return;
-    }
-    const { up, down } = lineage(node as NodeSingular);
-    c.elements().addClass('dimmed');
-    node.removeClass('dimmed').addClass('focused');
-    up.removeClass('dimmed');
-    down.removeClass('dimmed');
-    up.nodes().addClass('upstream');
-    up.edges().addClass('hl-up');
-    down.nodes().addClass('downstream');
-    down.edges().addClass('hl-down');
-  });
-}
-
-/** Move the viewport so the node (and ideally its whole lineage) is visible. */
-function reveal(id: string, animate = true): void {
-  if (!cy || layoutRunning) {
-    return;
-  }
-  const node = cy.getElementById(id) as NodeSingular;
-  if (node.empty()) {
-    return;
-  }
-  const { up, down } = lineage(node);
-  const group = node.union(up).union(down);
-  const bb = group.boundingBox({});
-  const w = cy.width();
-  const h = cy.height();
-  const pad = 50;
-  const fitZoom = Math.min((w - 2 * pad) / Math.max(bb.w, 1), (h - 2 * pad) / Math.max(bb.h, 1));
-  const MIN_READABLE = 0.55;
-  let zoom: number;
-  let center: { x: number; y: number };
-  if (fitZoom >= MIN_READABLE) {
-    zoom = Math.min(fitZoom, 1.25);
-    center = { x: bb.x1 + bb.w / 2, y: bb.y1 + bb.h / 2 };
-  } else {
-    // Lineage too big to read at once: center on the node itself.
-    zoom = 0.9;
-    center = node.position();
-  }
-  const pan = { x: w / 2 - center.x * zoom, y: h / 2 - center.y * zoom };
-  cy.stop();
-  if (animate) {
-    cy.animate({ zoom, pan }, { duration: 300, easing: 'ease-in-out-cubic' });
-  } else {
-    cy.viewport({ zoom, pan });
-  }
 }
 
 /* ------------------------------------------------------------------ */
 /* Side UI                                                             */
 /* ------------------------------------------------------------------ */
+
+function showHint(): void {
+  hint.hidden = !currentProject || !overlay.hidden;
+  $('hint-follow').hidden = !ui.follow;
+  const counts = new Map<string, number>();
+  for (const n of nodesById.values()) {
+    counts.set(n.resourceType, (counts.get(n.resourceType) ?? 0) + 1);
+  }
+  const parts = ['model', 'source', 'seed', 'snapshot', 'exposure']
+    .filter((t) => counts.get(t))
+    .map((t) => `${counts.get(t)} ${(TYPE_LABELS[t] ?? t).toLowerCase()}${counts.get(t) === 1 ? '' : 's'}`);
+  $('hint-count').textContent = currentProject && parts.length ? `${currentProject.name}: ${parts.join(', ')}` : '';
+}
 
 function updateProjectButton(): void {
   if (!currentProject) {
@@ -432,88 +450,80 @@ function populateSearch(nodes: LineageNode[]): void {
   datalist.appendChild(frag);
 }
 
-function populateLegend(nodes: LineageNode[]): void {
-  const present = new Set(nodes.map((n) => n.resourceType));
+function populateLegend(): void {
+  const present = new Set(cy.nodes().map((n) => n.data('resourceType') as string));
   legendEl.innerHTML = '';
   for (const type of Object.keys(TYPE_COLORS)) {
     if (!present.has(type) || type === 'unit_test') {
       continue;
     }
-    const item = document.createElement('span');
-    item.className = 'legend-item';
-    const sw = document.createElement('i');
-    sw.style.background = TYPE_COLORS[type];
-    item.append(sw, TYPE_LABELS[type] ?? type);
-    legendEl.appendChild(item);
+    legendEl.appendChild(legendItem(TYPE_LABELS[type] ?? type, TYPE_COLORS[type], false));
   }
-  for (const [label, color] of [
-    ['Upstream', UPSTREAM],
-    ['Downstream', DOWNSTREAM],
-  ]) {
-    const item = document.createElement('span');
-    item.className = 'legend-item';
-    const sw = document.createElement('i');
+  legendEl.appendChild(legendItem('Upstream', UPSTREAM, true));
+  legendEl.appendChild(legendItem('Downstream', DOWNSTREAM, true));
+  legendEl.hidden = false;
+}
+
+function legendItem(label: string, color: string, line: boolean): HTMLElement {
+  const item = document.createElement('span');
+  item.className = 'legend-item';
+  const sw = document.createElement('i');
+  if (line) {
     sw.className = 'line';
-    sw.style.background = color;
-    item.append(sw, label);
-    legendEl.appendChild(item);
   }
+  sw.style.background = color;
+  item.append(sw, label);
+  return item;
 }
 
 function showDetails(id: string | undefined): void {
   const n = id ? nodesById.get(id) : undefined;
-  if (!n || !cy) {
+  if (!n) {
     detailsEl.hidden = true;
     return;
   }
-  const el = cy.getElementById(n.id) as NodeSingular;
-  const full = { up: el.predecessors().nodes().length, down: el.successors().nodes().length };
-  const direct = { up: el.incomers().nodes().length, down: el.outgoers().nodes().length };
+  const full = { up: walk(n.id, parentsOf, Infinity).size, down: walk(n.id, childrenOf, Infinity).size };
+  const direct = { up: parentsOf.get(n.id)?.length ?? 0, down: childrenOf.get(n.id)?.length ?? 0 };
   detailsEl.innerHTML = '';
-  const title = document.createElement('div');
-  title.className = 'd-title';
   const badge = document.createElement('span');
   badge.className = 'badge';
   badge.style.background = TYPE_COLORS[n.resourceType] ?? '#5d6b80';
   badge.textContent = TYPE_LABELS[n.resourceType] ?? n.resourceType;
   const name = document.createElement('strong');
   name.textContent = n.label;
-  title.append(badge, name);
-  detailsEl.appendChild(title);
-
-  const rows: Array<[string, string | undefined]> = [
-    ['Materialized', n.materialized],
+  detailsEl.append(badge, name);
+  const items: Array<[string, string | undefined]> = [
+    ['Materialization', n.materialized],
     ['Package', n.packageName !== currentProject?.name ? n.packageName : undefined],
+    ['Upstream: direct / total', `↑ ${direct.up} / ${full.up}`],
+    ['Downstream: direct / total', `↓ ${direct.down} / ${full.down}`],
     ['File', n.originalFilePath],
-    ['Relation', n.relation],
-    ['Tags', n.tags.length ? n.tags.join(', ') : undefined],
-    ['Upstream', `${direct.up} direct · ${full.up} total`],
-    ['Downstream', `${direct.down} direct · ${full.down} total`],
   ];
-  const dl = document.createElement('dl');
-  for (const [k, v] of rows) {
-    if (!v) {
-      continue;
+  for (const [label, value] of items) {
+    if (value) {
+      const span = document.createElement('span');
+      span.className = label === 'File' ? 'd-item d-file' : 'd-item';
+      span.textContent = value;
+      span.title = label;
+      detailsEl.appendChild(span);
     }
-    const dt = document.createElement('dt');
-    dt.textContent = k;
-    const dd = document.createElement('dd');
-    dd.textContent = v;
-    dl.append(dt, dd);
-  }
-  detailsEl.appendChild(dl);
-  if (n.description) {
-    const p = document.createElement('p');
-    p.className = 'd-desc';
-    p.textContent = n.description.length > 400 ? n.description.slice(0, 400) + '…' : n.description;
-    detailsEl.appendChild(p);
   }
   if (n.originalFilePath) {
     const open = document.createElement('button');
+    open.className = 'link';
     open.textContent = 'Open file';
     open.onclick = () => vscode.postMessage({ type: 'open', id: n.id });
     detailsEl.appendChild(open);
   }
+  // Full details in the tooltip, so the bar stays one line.
+  detailsEl.title = [
+    `${TYPE_LABELS[n.resourceType] ?? n.resourceType}: ${n.label}`,
+    n.relation && `Relation: ${n.relation}`,
+    n.tags.length ? `Tags: ${n.tags.join(', ')}` : undefined,
+    n.description,
+  ]
+    .filter(Boolean)
+    .join('\n');
   detailsEl.hidden = false;
 }
 
@@ -532,16 +542,20 @@ function showOverlay(title: string, detail: string, actions: Array<'parse' | 'se
     const b = document.createElement('button');
     b.textContent = labels[a];
     b.onclick = () =>
-      vscode.postMessage(a === 'parse' ? { type: 'runParse' } : a === 'selectProject' ? { type: 'selectProject' } : { type: 'refresh' });
+      vscode.postMessage(
+        a === 'parse' ? { type: 'runParse' } : a === 'selectProject' ? { type: 'selectProject' } : { type: 'refresh' },
+      );
     box.appendChild(b);
   }
   overlay.hidden = false;
+  hint.hidden = true;
 }
 
 function hideOverlay(): void {
   overlay.hidden = true;
 }
 
+/** Exact label/name match first, then the shortest label containing the query. */
 function findNode(query: string): string | undefined {
   const q = query.trim().toLowerCase();
   if (!q) {
@@ -553,7 +567,7 @@ function findNode(query: string): string | undefined {
     if (l === q || n.name.toLowerCase() === q) {
       return n.id;
     }
-    if (!best && l.includes(q)) {
+    if (l.includes(q) && (!best || n.label.length < best.label.length)) {
       best = n;
     }
   }
@@ -564,59 +578,66 @@ function findNode(query: string): string | undefined {
 /* Toolbar                                                             */
 /* ------------------------------------------------------------------ */
 
+function syncToolbar(): void {
+  depthSelect.value = ui.depth;
+  followBtn.setAttribute('aria-pressed', String(ui.follow));
+  followBtn.title = ui.follow
+    ? 'Following the file open in the editor (click to stop)'
+    : 'Not following the editor (click to follow the open file)';
+}
+syncToolbar();
+
 projectBtn.onclick = () => vscode.postMessage({ type: 'selectProject' });
 $('refresh').onclick = () => vscode.postMessage({ type: 'refresh' });
-$('fit').onclick = () => cy?.animate({ fit: { eles: cy.elements(), padding: 30 } } as any, { duration: 300 });
-$('focus').onclick = () => {
-  highlightId = editorFocusId ?? highlightId;
-  applyHighlight();
-  showDetails(highlightId);
-  if (highlightId) {
-    reveal(highlightId);
-  }
-};
+$('fit').onclick = () => fitLineage(true);
 $('direction').onclick = () => {
   ui.direction = ui.direction === 'LR' ? 'TB' : 'LR';
   ui.userSet = true;
   saveState();
-  runLayout(() => (highlightId ? reveal(highlightId, false) : cy?.fit(undefined, 30)));
+  if (selectedId) {
+    layout();
+  }
 };
-depthSelect.value = ui.depth;
 depthSelect.onchange = () => {
   ui.depth = depthSelect.value as UiState['depth'];
   ui.userSet = true;
   saveState();
-  applyHighlight();
+  render();
+};
+followBtn.onclick = () => {
+  ui.follow = !ui.follow;
+  ui.userSet = true;
+  saveState();
+  syncToolbar();
+  if (ui.follow && editorFocusId && editorFocusId !== selectedId) {
+    select(editorFocusId, { fromSearch: false });
+  } else if (!selectedId) {
+    showHint();
+  }
 };
 
-let searchTimer: number | undefined;
-function doSearch(commit: boolean): void {
-  cy?.nodes('.search-hit').removeClass('search-hit');
-  const id = findNode(searchInput.value);
-  if (!id || !cy) {
+// Choosing an entry from the suggestion list (or typing an exact name) selects it;
+// Enter selects the best partial match; clearing the box clears the graph.
+searchInput.addEventListener('input', () => {
+  const value = searchInput.value;
+  if (!value.trim()) {
+    select(undefined, { fromSearch: true });
     return;
   }
-  if (commit) {
-    highlightId = id;
-    applyHighlight();
-    showDetails(id);
-    reveal(id);
-  } else {
-    cy.getElementById(id).addClass('search-hit');
+  const exact = labelToId.get(value);
+  if (exact && exact !== selectedId) {
+    select(exact, { fromSearch: true });
   }
-}
-searchInput.addEventListener('input', () => {
-  window.clearTimeout(searchTimer);
-  // Selecting an entry from the datalist fires 'input' with the exact label.
-  const exact = [...nodesById.values()].some((n) => n.label === searchInput.value);
-  searchTimer = window.setTimeout(() => doSearch(exact), exact ? 0 : 200);
 });
 searchInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
-    doSearch(true);
+    const id = findNode(searchInput.value);
+    if (id) {
+      select(id, { fromSearch: false });
+    }
   } else if (e.key === 'Escape') {
     searchInput.value = '';
-    cy?.nodes('.search-hit').removeClass('search-hit');
+    select(undefined, { fromSearch: true });
   }
 });
 
@@ -624,7 +645,12 @@ function saveState(): void {
   vscode.setState(ui);
 }
 
-window.addEventListener('resize', () => cy?.resize());
+let resizeTimer: number | undefined;
+window.addEventListener('resize', () => {
+  cy.resize();
+  window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => fitLineage(false), 100);
+});
 
 /* ------------------------------------------------------------------ */
 /* Messages                                                            */
@@ -635,45 +661,41 @@ window.addEventListener('message', (event: MessageEvent<ToWebview>) => {
   switch (msg.type) {
     case 'settings':
       if (!ui.userSet) {
-        const changed = ui.direction !== msg.direction;
+        const changed = ui.direction !== msg.direction || ui.depth !== msg.highlightDepth;
         ui.direction = msg.direction;
         ui.depth = msg.highlightDepth;
-        depthSelect.value = ui.depth;
-        if (changed && cy) {
-          runLayout(() => (highlightId ? reveal(highlightId, false) : cy?.fit(undefined, 30)));
-        } else {
-          applyHighlight();
+        ui.follow = msg.followActiveEditor;
+        syncToolbar();
+        if (changed) {
+          render();
         }
       }
       break;
     case 'graph':
-      renderGraph(msg);
+      loadGraph(msg);
       break;
     case 'focus': {
       setNotice(msg.notice);
       const changed = msg.focusId !== editorFocusId;
       editorFocusId = msg.focusId;
-      if (changed || msg.reveal) {
-        highlightId = msg.focusId ?? highlightId;
-        applyHighlight();
-        showDetails(highlightId);
-        if (msg.focusId && msg.reveal) {
-          reveal(msg.focusId);
-        }
+      if (ui.follow && msg.focusId && (changed || msg.reveal) && msg.focusId !== selectedId) {
+        select(msg.focusId, { fromSearch: false });
       }
       break;
     }
     case 'empty':
-      cy?.destroy();
-      cy = undefined;
-      currentKey = undefined;
+      cy.elements().remove();
       currentProject = msg.project;
-      editorFocusId = highlightId = undefined;
+      editorFocusId = selectedId = undefined;
       nodesById.clear();
+      parentsOf.clear();
+      childrenOf.clear();
+      labelToId.clear();
+      searchInput.value = '';
       updateProjectButton();
       setNotice(undefined);
       detailsEl.hidden = true;
-      legendEl.innerHTML = '';
+      legendEl.hidden = true;
       showOverlay(msg.title, msg.detail, msg.actions);
       break;
   }

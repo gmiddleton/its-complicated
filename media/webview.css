@@ -64,8 +64,8 @@ button.project {
 button.project:hover { background: var(--vscode-toolbar-hoverBackground); }
 
 .search input {
-  width: 200px;
-  max-width: 30vw;
+  width: 260px;
+  max-width: 40vw;
   background: var(--vscode-input-background);
   color: var(--vscode-input-foreground);
   border: 1px solid var(--vscode-input-border, transparent);
@@ -82,7 +82,7 @@ select {
 
 #cy {
   position: absolute;
-  top: 32px; left: 0; right: 0; bottom: 0;
+  top: 32px; left: 0; right: 0; bottom: 24px;
 }
 
 #notice {
@@ -98,52 +98,6 @@ select {
   z-index: 6;
 }
 
-#details {
-  position: absolute;
-  left: 8px; bottom: 8px;
-  width: 300px;
-  max-width: calc(100% - 16px);
-  max-height: 55%;
-  overflow: auto;
-  padding: 10px 12px;
-  box-sizing: border-box;
-  background: var(--vscode-editorWidget-background);
-  border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, transparent));
-  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0,0,0,.3));
-  border-radius: 4px;
-  z-index: 4;
-}
-#details .d-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; word-break: break-all; }
-#details .badge {
-  color: #fff;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: .04em;
-  padding: 1px 6px;
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-#details dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0 0 6px; font-size: 12px; }
-#details dt { color: var(--vscode-descriptionForeground); }
-#details dd { margin: 0; word-break: break-all; }
-#details .d-desc { font-size: 12px; color: var(--vscode-descriptionForeground); margin: 4px 0 8px; white-space: pre-wrap; }
-
-#legend {
-  position: absolute;
-  right: 8px; bottom: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 4px 10px;
-  max-width: 45%;
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
-  background: color-mix(in srgb, var(--vscode-editor-background) 80%, transparent);
-  padding: 4px 8px;
-  border-radius: 3px;
-  z-index: 3;
-  pointer-events: none;
-}
 .legend-item { display: inline-flex; align-items: center; gap: 4px; }
 .legend-item i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
 .legend-item i.line { height: 3px; width: 14px; border-radius: 0; }
@@ -172,3 +126,84 @@ select {
   #depth { display: none; }
   .search input { width: 110px; }
 }
+
+/* Empty state shown until something is selected. */
+#hint {
+  position: absolute;
+  top: 32px; left: 0; right: 0; bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 2;
+}
+#hint[hidden], #legend[hidden] { display: none; }
+.hint-box { text-align: center; max-width: 420px; padding: 16px; }
+.hint-box h2 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+.hint-box p { color: var(--vscode-descriptionForeground); margin: 0 0 6px; }
+.hint-box .hint-count { font-size: 11px; opacity: .8; }
+
+/* Toggle buttons (e.g. follow editor). */
+button.toggle[aria-pressed="true"] {
+  background: var(--vscode-inputOption-activeBackground, rgba(0, 127, 212, .25));
+  color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground));
+  outline: 1px solid var(--vscode-inputOption-activeBorder, transparent);
+  outline-offset: -1px;
+}
+button.toggle[aria-pressed="false"] { opacity: .6; }
+
+/* Bottom bar: details of the hovered/selected node and the legend. Never overlaps the graph. */
+#infobar {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--vscode-panel-border, transparent);
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  font-size: 11px;
+  z-index: 5;
+}
+#details {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#details[hidden] { display: none; }
+#details strong { overflow: hidden; text-overflow: ellipsis; }
+#details .badge {
+  color: #fff;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  padding: 1px 6px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+#details .d-item { color: var(--vscode-descriptionForeground); flex-shrink: 0; }
+#details .d-item.d-file { flex-shrink: 1; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
+#details strong { flex-shrink: 0; }
+button.link {
+  background: none;
+  color: var(--vscode-textLink-foreground, #3794ff);
+  padding: 0;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+button.link:hover { background: none; text-decoration: underline; }
+#legend {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: flex;
+  gap: 10px;
+  color: var(--vscode-descriptionForeground);
+}
+#hint { bottom: 24px; }
+@media (max-width: 1150px) { #legend { display: none; } }

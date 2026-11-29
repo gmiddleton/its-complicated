@@ -2,7 +2,7 @@
   "name": "its-complicated-dbt",
   "displayName": "It's Complicated for dbt",
   "description": "Interactive dbt lineage graph (DAG) for the whole project, focused on the model you are editing. Works with single dbt projects and multi-root workspaces.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "gmiddleton",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -167,11 +167,16 @@
             "direct"
           ],
           "enumDescriptions": [
-            "Highlight all ancestors and descendants",
-            "Highlight only direct parents and children"
+            "All upstream and downstream nodes",
+            "Only direct parents and children"
           ],
           "default": "full",
-          "description": "How much lineage to highlight around the focused node."
+          "description": "How much lineage to show around the selected node."
+        },
+        "dbtLineage.followActiveEditor": {
+          "type": "boolean",
+          "default": true,
+          "description": "Select the model open in the editor in the lineage search box automatically. Can also be toggled from the graph toolbar."
         },
         "dbtLineage.manifestPath": {
           "type": "string",

@@ -9,3 +9,4 @@ examples/**/target/*
 examples/**/build/*
 !examples/**/build/manifest.json
 .vscode-test/
+examples/**/.user.yml

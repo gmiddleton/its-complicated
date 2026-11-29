@@ -45,7 +45,7 @@ function labelFor(raw: any, resourceType: string): string {
   if (raw.version !== undefined && raw.version !== null && resourceType === 'model') {
     return `${raw.name}.v${raw.version}`;
   }
-  return String(raw.label && resourceType !== 'model' ? raw.label : raw.name);
+  return String(raw.name);
 }
 
 export function parseManifest(manifest: any, opts: ParseOptions): LineageGraph {
@@ -229,44 +229,151 @@ function sameRel(a: string, b: string, ci: boolean): boolean {
 }
 
 const NAME_RE = /^(\s*)(?:-\s*)?name\s*:\s*["']?([^"'#\s]+)["']?/;
+const TOP_KEY_RE = /^([A-Za-z_][\w-]*)\s*:/;
 
-/** Walk up from the cursor (then down) looking for `name: X` matching a candidate. */
+/** Top-level YAML sections of dbt property files and the resource types they declare. */
+const SECTION_TYPES: Record<string, string[]> = {
+  models: ['model'],
+  seeds: ['seed'],
+  snapshots: ['snapshot'],
+  analyses: ['analysis'],
+  sources: ['source'],
+  exposures: ['exposure'],
+  metrics: ['metric'],
+  semantic_models: ['semantic_model'],
+  saved_queries: ['saved_query'],
+  unit_tests: ['unit_test'],
+};
+
+const indentOf = (l: string) => l.length - l.trimStart().length;
+const isContent = (l: string) => l.trim() !== '' && !l.trimStart().startsWith('#');
+
+interface YamlItem {
+  start: number;
+  end: number;
+  name?: string;
+}
+
+/**
+ * Find the list item (`- ...`) of a YAML block list spanning [from, to) that
+ * contains `cursor` (or the first item when the cursor is before the list),
+ * and read its own `name:` (not the name of something nested inside it).
+ */
+function listItemAt(lines: string[], from: number, to: number, cursor: number): YamlItem | undefined {
+  let itemIndent = -1;
+  for (let i = from; i < to; i++) {
+    if (isContent(lines[i]) && lines[i].trimStart().startsWith('-')) {
+      itemIndent = indentOf(lines[i]);
+      break;
+    }
+  }
+  if (itemIndent < 0) {
+    return undefined;
+  }
+  const isItemStart = (i: number) => isContent(lines[i]) && indentOf(lines[i]) === itemIndent && lines[i].trimStart().startsWith('-');
+  let start = -1;
+  for (let i = Math.min(cursor, to - 1); i >= from; i--) {
+    if (isItemStart(i)) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) {
+    start = lines.findIndex((_, i) => i >= from && i < to && isItemStart(i));
+  }
+  let end = to;
+  for (let i = start + 1; i < to; i++) {
+    const l = lines[i];
+    if (isContent(l) && (indentOf(l) < itemIndent || isItemStart(i))) {
+      end = i;
+      break;
+    }
+  }
+  // The item's own keys sit at the column after "- ".
+  const contentIndent = itemIndent + (/^-\s*/.exec(lines[start].trimStart())?.[0].length ?? 2);
+  let name: string | undefined;
+  for (let i = start; i < end; i++) {
+    const m = NAME_RE.exec(lines[i]);
+    if (!m) {
+      continue;
+    }
+    const own = i === start ? /^\s*-\s*name\s*:/.test(lines[i]) : indentOf(lines[i]) === contentIndent && !lines[i].trimStart().startsWith('-');
+    if (own) {
+      name = m[2];
+      break;
+    }
+  }
+  return { start, end, name };
+}
+
+/** Pick the resource whose YAML entry contains the cursor. */
 function pickByYamlCursor(candidates: LineageNode[], lines: string[], cursorLine: number): LineageNode | undefined {
   const line = Math.max(0, Math.min(cursorLine, lines.length - 1));
 
-  // Find the source block (for disambiguating identically named tables in different sources).
-  const sourceNameAt = (from: number): string | undefined => {
-    let tablesIndent: number | undefined;
-    for (let i = from; i >= 0; i--) {
-      const m = /^(\s*)tables\s*:/.exec(lines[i]);
-      if (m && tablesIndent === undefined) {
-        tablesIndent = m[1].length;
-        continue;
+  // 1. Enclosing top-level section (models:, sources:, metrics:, ...).
+  const isTopKey = (i: number) => indentOf(lines[i]) === 0 && TOP_KEY_RE.test(lines[i]);
+  let sec = -1;
+  for (let i = line; i >= 0; i--) {
+    if (isTopKey(i) && SECTION_TYPES[TOP_KEY_RE.exec(lines[i])![1]]) {
+      sec = i;
+      break;
+    }
+    if (isTopKey(i)) {
+      break; // inside a non-resource section such as "version:"
+    }
+  }
+  if (sec < 0) {
+    for (let i = line + 1; i < lines.length; i++) {
+      if (isTopKey(i) && SECTION_TYPES[TOP_KEY_RE.exec(lines[i])![1]]) {
+        sec = i;
+        break;
       }
-      if (tablesIndent !== undefined) {
-        const nm = NAME_RE.exec(lines[i]);
-        if (nm && nm[1].length <= tablesIndent) {
-          return nm[2];
+    }
+  }
+  if (sec >= 0) {
+    const section = TOP_KEY_RE.exec(lines[sec])![1];
+    const types = SECTION_TYPES[section];
+    let secEnd = lines.length;
+    for (let i = sec + 1; i < lines.length; i++) {
+      if (isTopKey(i)) {
+        secEnd = i;
+        break;
+      }
+    }
+    // 2. Entry within the section, e.g. one metric or one source.
+    const item = listItemAt(lines, sec + 1, secEnd, Math.max(line, sec + 1));
+    if (item?.name) {
+      if (section === 'sources') {
+        // 3. Table within the source.
+        let tables = -1;
+        for (let i = item.start; i < item.end; i++) {
+          if (/^\s*tables\s*:/.test(lines[i])) {
+            tables = i;
+            break;
+          }
+        }
+        const table = tables >= 0 ? listItemAt(lines, tables + 1, item.end, Math.max(line, tables + 1)) : undefined;
+        const hit = candidates.find((c) => c.resourceType === 'source' && c.label === `${item.name}.${table?.name}`);
+        if (hit) {
+          return hit;
+        }
+      } else {
+        const hit = candidates.find((c) => types.includes(c.resourceType) && c.name === item.name);
+        if (hit) {
+          return hit;
         }
       }
     }
-    return undefined;
-  };
+  }
+  return pickByNearestName(candidates, lines, line);
+}
 
-  const match = (i: number): LineageNode | undefined => {
+/** Fallback for unusual layouts: nearest `name:` above the cursor (then below) naming a candidate. */
+function pickByNearestName(candidates: LineageNode[], lines: string[], line: number): LineageNode | undefined {
+  const match = (i: number) => {
     const m = NAME_RE.exec(lines[i]);
-    if (!m) {
-      return undefined;
-    }
-    const name = m[2];
-    const hits = candidates.filter((c) => c.name === name);
-    if (hits.length <= 1) {
-      return hits[0];
-    }
-    const src = sourceNameAt(i);
-    return hits.find((h) => h.resourceType === 'source' && h.label === `${src}.${name}`) ?? hits[0];
+    return m ? candidates.find((c) => c.name === m[2]) : undefined;
   };
-
   for (let i = line; i >= 0; i--) {
     const hit = match(i);
     if (hit) {

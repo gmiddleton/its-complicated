@@ -29,7 +29,7 @@ export type ToWebview =
       project?: ProjectInfo;
       actions: Array<'parse' | 'selectProject' | 'refresh'>;
     }
-  | { type: 'settings'; direction: 'LR' | 'TB'; highlightDepth: 'full' | 'direct' };
+  | { type: 'settings'; direction: 'LR' | 'TB'; highlightDepth: 'full' | 'direct'; followActiveEditor: boolean };
 
 export type FromWebview =
   | { type: 'ready' }

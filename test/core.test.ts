@@ -133,3 +133,35 @@ test('locates files inside installed packages', () => {
   });
   assert.equal(locateInProject('/p', 'shop', 'dbt_packages', '/q/models/x.sql', () => undefined), undefined);
 });
+
+test('YAML cursor picks metrics and semantic models (not same-named measures)', () => {
+  const m = JSON.parse(fs.readFileSync(path.join(examples, 'shop/target/manifest.json'), 'utf8'));
+  const g = parseManifest(m, { includeTests: false });
+  const idx = buildFileIndex(g);
+  const file = 'models/marts/semantic.yml';
+  const lines = fs.readFileSync(path.join(examples, 'shop', file), 'utf8').split('\n');
+  const at = (line: number) => resolveNodeForFile(g, idx, 'shop', file, { lines, cursorLine: line });
+  const find = (re: RegExp, after = 0) => {
+    const i = lines.findIndex((l, n) => n >= after && re.test(l));
+    assert.ok(i >= 0, `line ${re} not found`);
+    return i;
+  };
+  const metricsLine = find(/^metrics:/);
+  const smLine = find(/^semantic_models:/);
+
+  assert.equal(at(find(/- name: revenue/, metricsLine)), 'metric.shop.revenue');
+  assert.equal(at(find(/numerator: revenue/)), 'metric.shop.average_order_value');
+  assert.equal(at(find(/label: Order count/)), 'metric.shop.order_count');
+  // A measure called "revenue" inside the semantic model belongs to the semantic model.
+  assert.equal(at(find(/- name: revenue/, smLine)), 'semantic_model.shop.orders_sm');
+  assert.equal(at(find(/agg_time_dimension/)), 'semantic_model.shop.orders_sm');
+  assert.equal(at(find(/standard_granularity_column/)), 'model.shop.metricflow_time_spine');
+  assert.equal(at(0), 'model.shop.metricflow_time_spine'); // "version: 2" -> first entry
+
+  // Lineage: metrics hang off the semantic model, which hangs off the model.
+  assert.ok(hasEdge(g, 'model.shop.orders', 'semantic_model.shop.orders_sm'));
+  assert.ok(hasEdge(g, 'semantic_model.shop.orders_sm', 'metric.shop.revenue'));
+  assert.ok(hasEdge(g, 'metric.shop.revenue', 'metric.shop.average_order_value'));
+  // Shown by their dbt name, like models.
+  assert.equal(g.nodes.find((n) => n.id === 'metric.shop.average_order_value')?.label, 'average_order_value');
+});

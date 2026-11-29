@@ -103,6 +103,18 @@ async function run() {
     });
   }
 
+  await t('YAML cursor picks a metric, and a same-named measure picks its semantic model', async () => {
+    const text = fs.readFileSync(path.join(examples, 'shop/models/marts/semantic.yml'), 'utf8').split('\n');
+    const metrics = text.findIndex((l) => /^metrics:/.test(l));
+    const sm = text.findIndex((l) => /^semantic_models:/.test(l));
+    const metricLine = text.findIndex((l, i) => i > metrics && /- name: revenue/.test(l));
+    const measureLine = text.findIndex((l, i) => i > sm && /- name: revenue/.test(l));
+    const editor = await open('shop/models/marts/semantic.yml', metricLine);
+    await waitFor((s) => s.focusId === 'metric.shop.revenue', 'metric focus');
+    editor.selection = new vscode.Selection(measureLine, 4, measureLine, 4);
+    await waitFor((s) => s.focusId === 'semantic_model.shop.orders_sm', 'semantic model focus');
+  });
+
   await t('file not in manifest shows a notice', async () => {
     const p = path.join(examples, 'shop/models/marts/brand_new.sql');
     fs.writeFileSync(p, 'select 1');
