@@ -20,12 +20,14 @@ export type ToWebview =
       nodes: LineageNode[];
       edges: LineageEdge[];
       focusId?: string;
+      /** Column under the editor cursor (compiled manifests only). */
+      focusColumn?: string;
       notice?: string;
       /** Column lineage is only offered for manifests written by dbt compile/run/build. */
       columnsAvailable: boolean;
     }
   | { type: 'columns'; key: string; columns: Record<string, NodeColumns> }
-  | { type: 'focus'; focusId?: string; notice?: string; reveal: boolean }
+  | { type: 'focus'; focusId?: string; focusColumn?: string; notice?: string; reveal: boolean }
   | {
       type: 'empty';
       title: string;

@@ -1,7 +1,13 @@
 # Changelog
 
+## 0.4.0
+- Column lineage from the editor: put the cursor on a column in a model's SQL (the `... as column_name` or `t.column` line of the select) or on a column entry under `columns:` in a YAML file, and its lineage is highlighted. The Columns view switches on automatically. Needs a manifest from `dbt compile`, `dbt run` or `dbt build`.
+
+## 0.3.1
+- When the manifest is from `dbt parse`, the Columns button is greyed out (its tooltip says why) and a message in the toolbar explains that `dbt compile`, `dbt run` or `dbt build` is needed for column lineage.
+
 ## 0.3.0
-- Column-level lineage: the **Columns** toolbar button shows each node's columns; click a column to highlight its upstream and downstream columns. Derived from compiled SQL, so it needs a manifest from `dbt compile`, `dbt run` or `dbt build`; after `dbt parse` the Columns button is greyed out (its tooltip says why) and a message in the toolbar explains that dbt compile, run or build is needed.
+- Column-level lineage: the **Columns** toolbar button shows each node's columns; click a column to highlight its upstream and downstream columns. Derived from compiled SQL, so it needs a manifest from `dbt compile`, `dbt run` or `dbt build`; after `dbt parse` a warning is shown instead.
 - Nodes (and column cards) can be dragged around; slightly roomier default spacing.
 
 ## 0.2.0

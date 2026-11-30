@@ -95,7 +95,7 @@ test('resolves YAML entries using the cursor position', () => {
   const atSchema = (line: number) =>
     resolveNodeForFile(g, idx, 'shop', 'models/staging/schema.yml', { lines: schema, cursorLine: line });
   assert.equal(atSchema(schema.findIndex((l) => /stg_orders/.test(l))), 'model.shop.stg_orders');
-  assert.equal(atSchema(schema.findIndex((l) => /- name: id/.test(l))), 'model.shop.stg_customers');
+  assert.equal(atSchema(schema.findIndex((l) => /- name: customer_id/.test(l))), 'model.shop.stg_customers');
   // Cursor on the "models:" header -> first model below
   assert.equal(atSchema(schema.findIndex((l) => /^models:/.test(l))), 'model.shop.stg_customers');
 });
@@ -165,4 +165,58 @@ test('YAML cursor picks metrics and semantic models (not same-named measures)', 
   assert.ok(hasEdge(g, 'metric.shop.revenue', 'metric.shop.average_order_value'));
   // Shown by their dbt name, like models.
   assert.equal(g.nodes.find((n) => n.id === 'metric.shop.average_order_value')?.label, 'average_order_value');
+});
+
+test('columnAtCursor finds the output column on a SQL line', async () => {
+  const { columnAtCursor } = await import('../src/core');
+  const sql = fs.readFileSync(path.join(examples, 'shop/models/marts/customers.sql'), 'utf8').split('\n');
+  const outputs = ['customer_id', 'full_name', 'email', 'segment', 'region', 'order_count', 'lifetime_value', 'first_order_date'];
+  const at = (re: RegExp) => columnAtCursor(sql, sql.findIndex((l) => re.test(l)), outputs);
+  assert.equal(at(/c\.customer_id,/), 'customer_id');
+  assert.equal(at(/crm\.segment/), 'segment');
+  assert.equal(at(/as lifetime_value,/), 'lifetime_value');
+  assert.equal(at(/co\.first_order_date/), 'first_order_date');
+  assert.equal(at(/^from /), undefined);
+  assert.equal(at(/^left join/), undefined);
+  assert.equal(at(/^select/), undefined);
+  assert.equal(at(/config\(/), undefined);
+  // Same name inside the CTE maps to the output column of that name.
+  assert.equal(at(/sum\(amount\) as lifetime_value/), 'lifetime_value');
+  // Not an output column.
+  assert.equal(at(/^\s+customer_id,$/), 'customer_id');
+
+  const multi = [
+    'select',
+    '    id,',
+    '    case',
+    "        when status = 'x' then 1",
+    '        else 0',
+    '    end as is_x,',
+    '    amount * 2 doubled, -- implicit alias is not supported',
+    '    "Quoted" as "quoted_name"',
+    'from t',
+  ];
+  const outs = ['id', 'is_x', 'doubled', 'quoted_name'];
+  assert.equal(columnAtCursor(multi, 1, outs), 'id');
+  assert.equal(columnAtCursor(multi, 3, outs), 'is_x');
+  assert.equal(columnAtCursor(multi, 2, outs), 'is_x');
+  assert.equal(columnAtCursor(multi, 5, outs), 'is_x');
+  assert.equal(columnAtCursor(multi, 7, outs), 'quoted_name');
+  assert.equal(columnAtCursor(multi, 8, outs), undefined);
+  assert.equal(columnAtCursor(multi, 1, ['other']), undefined);
+});
+
+test('yamlColumnAt finds the column entry under the cursor', async () => {
+  const { yamlColumnAt } = await import('../src/core');
+  const yml = fs.readFileSync(path.join(examples, 'shop/models/staging/schema.yml'), 'utf8').split('\n');
+  const at = (re: RegExp, after = 0) => yamlColumnAt(yml, yml.findIndex((l, i) => i >= after && re.test(l)));
+  assert.equal(at(/- name: customer_id/), 'customer_id');
+  assert.equal(at(/description: Primary key/), 'customer_id');
+  assert.equal(at(/tests: \[unique\]$/), 'customer_id');
+  assert.equal(at(/description: First and last name/), 'full_name');
+  assert.equal(at(/- name: status/), 'status');
+  assert.equal(at(/- name: stg_customers/), undefined);
+  assert.equal(at(/description: Cleaned orders/), undefined);
+  assert.equal(at(/- name: stg_payments/), undefined);
+  assert.equal(at(/^\s+columns:/), undefined);
 });

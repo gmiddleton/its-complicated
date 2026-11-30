@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { resolveNodeForFile } from './core';
+import { columnAtCursor, resolveNodeForFile, yamlColumnAt } from './core';
 import { LineageHost, LineagePanel, LineageViewProvider } from './lineageWebview';
 import { DbtProject, LoadedManifest, ProjectRegistry, CASE_INSENSITIVE } from './projects';
 import { FromWebview, ProjectInfo, ToWebview } from './protocol';
@@ -66,13 +66,23 @@ class LineageController implements vscode.Disposable {
   /** Set when the user picked a project explicitly; cleared on the next editor switch. */
   private pinnedRoot: string | undefined;
   private focusId: string | undefined;
+  /** Column under the cursor in the active SQL/YAML file (compiled manifests only). */
+  private focusColumn: string | undefined;
   private focusRoot: string | undefined;
   private loaded: LoadedManifest | undefined;
   private timer: NodeJS.Timeout | undefined;
   private pendingReveal = false;
   private seq = 0;
   private lastMessage:
-    | { type: string; title?: string; nodes?: number; focusId?: string; notice?: string; columnsAvailable?: boolean }
+    | {
+        type: string;
+        title?: string;
+        nodes?: number;
+        focusId?: string;
+        focusColumn?: string;
+        notice?: string;
+        columnsAvailable?: boolean;
+      }
     | undefined;
 
   constructor(
@@ -111,8 +121,9 @@ class LineageController implements vscode.Disposable {
         this.schedule({ reveal: true }, 50);
       }),
       vscode.window.onDidChangeTextEditorSelection((e) => {
-        // Inside YAML files the focused resource depends on the cursor position.
-        if (e.textEditor === vscode.window.activeTextEditor && /\.ya?ml$/i.test(e.textEditor.document.fileName)) {
+        // In YAML files the focused resource, and in SQL/YAML files the focused
+        // column, depend on the cursor position.
+        if (e.textEditor === vscode.window.activeTextEditor && /\.(ya?ml|sql)$/i.test(e.textEditor.document.fileName)) {
           this.schedule({ reveal: false }, 250);
         }
       }),
@@ -130,6 +141,7 @@ class LineageController implements vscode.Disposable {
     return {
       projectRoot: this.currentRoot,
       focusId: this.focusId,
+      focusColumn: this.focusColumn,
       lastMessage: this.lastMessage,
       hosts: this.hosts.map((h) => ({ ready: h.ready, graphKey: h.graphKey })),
     };
@@ -320,11 +332,13 @@ class LineageController implements vscode.Disposable {
     // Resolve the node behind the active editor.
     let notice: string | undefined;
     const previousFocus = this.focusId;
+    const previousColumn = this.focusColumn;
     if (editor && editor.document.uri.scheme === 'file') {
       const fsPath = editor.document.uri.fsPath;
       if (this.registry.projectForFile(fsPath) === project) {
         const loc = this.registry.locate(project, fsPath);
         if (loc) {
+          this.focusColumn = undefined;
           const isYaml = /\.ya?ml$/i.test(loc.relPath);
           const id = resolveNodeForFile(
             result.graph,
@@ -338,6 +352,10 @@ class LineageController implements vscode.Disposable {
           );
           if (id) {
             this.focusId = id;
+            this.focusColumn = await this.columnUnderCursor(result, id, loc.relPath, editor);
+            if (seq !== this.seq) {
+              return;
+            }
           } else if (MODEL_FILE_RE.test(loc.relPath) && !loc.relPath.startsWith(project.targetPath + '/')) {
             notice = `“${path.basename(loc.relPath)}” is not in the manifest yet — run “dbt parse” to refresh it.`;
           }
@@ -345,8 +363,18 @@ class LineageController implements vscode.Disposable {
       }
     }
 
-    const focusChanged = previousFocus !== this.focusId;
-    this.lastMessage = { type: 'graph', nodes: result.graph.nodes.length, focusId: this.focusId, notice, columnsAvailable: result.compiled };
+    if (previousFocus !== this.focusId && previousColumn === this.focusColumn) {
+      this.focusColumn = undefined; // a different node was focused by other means
+    }
+    const focusChanged = previousFocus !== this.focusId || previousColumn !== this.focusColumn;
+    this.lastMessage = {
+      type: 'graph',
+      nodes: result.graph.nodes.length,
+      focusId: this.focusId,
+      focusColumn: this.focusColumn,
+      notice,
+      columnsAvailable: result.compiled,
+    };
     for (const host of hosts) {
       if (host.graphKey !== result.key) {
         host.graphKey = result.key;
@@ -358,11 +386,46 @@ class LineageController implements vscode.Disposable {
           columnsAvailable: result.compiled,
           edges: result.graph.edges,
           focusId: this.focusId,
+          focusColumn: this.focusColumn,
           notice,
         });
       } else {
-        host.post({ type: 'focus', focusId: this.focusId, notice, reveal: opts.reveal || focusChanged });
+        host.post({
+          type: 'focus',
+          focusId: this.focusId,
+          focusColumn: this.focusColumn,
+          notice,
+          reveal: opts.reveal || focusChanged,
+        });
       }
+    }
+  }
+
+  /** Output column of `id` under the editor cursor, for compiled manifests. */
+  private async columnUnderCursor(
+    loaded: LoadedManifest,
+    id: string,
+    relPath: string,
+    editor: vscode.TextEditor,
+  ): Promise<string | undefined> {
+    const isSql = /\.sql$/i.test(relPath);
+    const isYaml = /\.ya?ml$/i.test(relPath);
+    if (!loaded.compiled || (!isSql && !isYaml)) {
+      return undefined;
+    }
+    try {
+      const lineage = await this.registry.columnLineage(loaded);
+      const columns = lineage?.get(id).columns.map((c) => c.name) ?? [];
+      const lines = editor.document.getText().split(/\r?\n/);
+      const line = editor.selection.active.line;
+      if (isSql) {
+        return columnAtCursor(lines, line, columns);
+      }
+      const name = yamlColumnAt(lines, line);
+      return name && columns.find((c) => c.toLowerCase() === name.toLowerCase());
+    } catch (err) {
+      this.log.appendLine(`Could not work out the column under the cursor: ${err}`);
+      return undefined;
     }
   }
 

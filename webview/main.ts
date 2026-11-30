@@ -109,6 +109,10 @@ const columnsById = new Map<string, NodeColumns>();
 const pendingColumns = new Set<string>();
 /** Column whose lineage is highlighted (column mode). */
 let selectedColumn: { node: string; column: string } | undefined;
+/** Column from the editor cursor, applied once its card is drawn. */
+let pendingColumn: { node: string; column: string } | undefined;
+/** Last column reported by the editor (to clear it when the cursor moves off it). */
+let editorColumn: string | undefined;
 /** Column mode is actually drawn (requested, available and loaded). */
 let columnView = false;
 let editorNotice: string | undefined;
@@ -371,6 +375,7 @@ function walk(start: string, next: Map<string, string[]>, depth: number): Set<st
 function select(id: string | undefined, opts: { fromSearch: boolean }): void {
   selectedId = id && nodesById.has(id) ? id : undefined;
   selectedColumn = undefined;
+  pendingColumn = undefined;
   if (currentProject) {
     ui.selected = { ...(ui.selected ?? {}), [currentProject.root]: selectedId ?? '' };
     saveState();
@@ -449,12 +454,61 @@ function render(): void {
   cy.add(elements);
   if (columnView) {
     addColumnRows(shown);
+    if (pendingColumn && cy.getElementById(colId(pendingColumn.node, pendingColumn.column)).nonempty()) {
+      selectedColumn = pendingColumn;
+      pendingColumn = undefined;
+    }
   }
   populateLegend();
   layout();
   applyColumnHighlight();
-  showDetails(selectedId);
+  if (selectedColumn) {
+    showColumnDetails(selectedColumn.node, selectedColumn.column);
+  } else {
+    showDetails(selectedId);
+  }
   refreshNotice();
+}
+
+/**
+ * The editor cursor is on a column of `node` (or on no column). Select the model,
+ * switch the Columns view on if needed, and highlight the column.
+ */
+function followEditorColumn(node: string | undefined, column: string | undefined): void {
+  const previous = editorColumn;
+  editorColumn = column;
+  if (!ui.follow || !columnsAvailable || !node || !nodesById.has(node)) {
+    return;
+  }
+  if (!column) {
+    // Cursor moved off the column: drop the highlight it caused.
+    if (previous && selectedColumn?.node === node && selectedColumn.column === previous) {
+      selectedColumn = undefined;
+      applyColumnHighlight();
+      showDetails(selectedId);
+    }
+    return;
+  }
+  if (selectedColumn?.node === node && selectedColumn.column === column && columnView) {
+    return;
+  }
+  if (!ui.columns) {
+    ui.columns = true; // switch the Columns view on automatically
+    saveState();
+    syncToolbar();
+  }
+  if (node !== selectedId) {
+    select(node, { fromSearch: false });
+  }
+  pendingColumn = { node, column };
+  if (columnView && cy.getElementById(colId(node, column)).nonempty()) {
+    selectedColumn = pendingColumn;
+    pendingColumn = undefined;
+    applyColumnHighlight();
+    showColumnDetails(node, column);
+  } else {
+    render(); // draws the cards (or requests their columns) and applies pendingColumn
+  }
 }
 
 interface Row {
@@ -1059,6 +1113,7 @@ window.addEventListener('message', (event: MessageEvent<ToWebview>) => {
       break;
     case 'graph':
       loadGraph(msg);
+      followEditorColumn(msg.focusId, msg.focusColumn);
       break;
     case 'columns':
       if (msg.key !== graphKey) {
@@ -1077,9 +1132,10 @@ window.addEventListener('message', (event: MessageEvent<ToWebview>) => {
       refreshNotice();
       const changed = msg.focusId !== editorFocusId;
       editorFocusId = msg.focusId;
-      if (ui.follow && msg.focusId && (changed || msg.reveal) && msg.focusId !== selectedId) {
+      if (ui.follow && msg.focusId && (changed || msg.reveal) && msg.focusId !== selectedId && !msg.focusColumn) {
         select(msg.focusId, { fromSearch: false });
       }
+      followEditorColumn(msg.focusId, msg.focusColumn);
       break;
     }
     case 'empty':

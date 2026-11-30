@@ -24,6 +24,9 @@ right and fitted to the panel.
   the Columns button is greyed out (hover it for the reason) and a message in the toolbar says so; model lineage still
   works. Seeds use their CSV header; sources use documented columns or
   `catalog.json` (`dbt docs generate`) when present. Python models list columns without lineage.
+- **Column under the cursor**: with *follow* on, putting the cursor on a column of a model's SQL (the `... as name` or
+  `t.column` line of the select list) or on a column entry under `columns:` in a YAML file highlights that column's
+  lineage, switching the Columns view on automatically.
 - **Drag nodes** (or whole column cards) to rearrange the layout; ⤢ fits the graph back into view.
 - **Explore**: click a node to show *its* lineage; double-click (or Ctrl/Cmd+click) to open its file. Switch between
   full lineage and direct parents/children only.

@@ -79,6 +79,10 @@ async function run() {
       const s = await waitFor((s) => s.focusId === 'model.finance.fct_ledger' && s.lastMessage.type === 'graph', 'finance');
       assert.strictEqual(s.lastMessage.columnsAvailable, false);
       assert.strictEqual(await vscode.commands.executeCommand('dbtLineage._columns', ['model.finance.fct_ledger']), undefined);
+      const editor = vscode.window.activeTextEditor;
+      editor.selection = new vscode.Selection(0, 9, 0, 9);
+      await sleep(600);
+      assert.strictEqual((await vscode.commands.executeCommand('dbtLineage._state')).focusColumn, undefined);
     });
 
     await t('missing manifest shows empty state, then reloads when it appears', async () => {
@@ -131,6 +135,19 @@ async function run() {
     const ltv = cols['model.shop.customers'].columns.find((c) => c.name === 'lifetime_value');
     assert.deepStrictEqual(ltv.deps, [{ node: 'model.shop.orders', column: 'amount' }]);
     assert.deepStrictEqual(cols['seed.shop.raw_payments'].columns.map((c) => c.name), ['id', 'order_id', 'payment_method', 'amount']);
+  });
+
+  await t('cursor on a column line in SQL / YAML selects that column', async () => {
+    const sql = fs.readFileSync(path.join(examples, 'shop/models/marts/customers.sql'), 'utf8').split('\n');
+    const ltv = sql.findIndex((l) => /as lifetime_value,/.test(l));
+    const fromLine = sql.findIndex((l) => /^from /.test(l));
+    const editor = await open('shop/models/marts/customers.sql', ltv);
+    await waitFor((s) => s.focusId === 'model.shop.customers' && s.focusColumn === 'lifetime_value', 'lifetime_value');
+    editor.selection = new vscode.Selection(fromLine, 2, fromLine, 2);
+    await waitFor((s) => s.focusId === 'model.shop.customers' && s.focusColumn === undefined, 'no column on from line');
+    const yml = fs.readFileSync(path.join(examples, 'shop/models/staging/schema.yml'), 'utf8').split('\n');
+    await open('shop/models/staging/schema.yml', yml.findIndex((l) => /First and last name/.test(l)));
+    await waitFor((s) => s.focusId === 'model.shop.stg_customers' && s.focusColumn === 'full_name', 'yaml column');
   });
 
   await t('file not in manifest shows a notice', async () => {

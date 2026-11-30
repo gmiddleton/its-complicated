@@ -3,8 +3,15 @@ models:
   - name: stg_customers
     description: Cleaned customers
     columns:
-      - name: id
+      - name: customer_id
+        description: Primary key
         tests: [unique]
+      - name: full_name
+        description: First and last name
   - name: stg_orders
     description: Cleaned orders
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+      - name: status
   - name: stg_payments

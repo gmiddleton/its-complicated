@@ -390,6 +390,92 @@ function pickByNearestName(candidates: LineageNode[], lines: string[], line: num
 }
 
 /* ------------------------------------------------------------------ */
+/* Column under the cursor                                             */
+/* ------------------------------------------------------------------ */
+
+const IDENT = '[A-Za-z_][\\w$]*';
+const ALIAS_AT_END = new RegExp(`\\bas\\s+["\`\\[]?(${IDENT})["\`\\]]?\\s*,?\\s*$`, 'i');
+const PLAIN_COLUMN = new RegExp(`^,?\\s*(?:["\`\\[]?${IDENT}["\`\\]]?\\.)*["\`\\[]?(${IDENT})["\`\\]]?\\s*,?\\s*$`);
+const SQL_KEYWORDS = new Set(['case', 'when', 'then', 'else', 'end', 'and', 'or', 'not', 'null', 'distinct', 'over', 'partition', 'by', 'is', 'in', 'between', 'like', 'true', 'false']);
+const CLAUSE_START = /^\s*(from|where|group\s+by|order\s+by|having|limit|qualify|window|union|intersect|except|join|left|right|inner|full|cross|on|select|with|\))\b/i;
+
+/** Strip `--` comments, single-line block comments and Jinja tags from one line. */
+function cleanSqlLine(line: string): string {
+  return line
+    .replace(/\{#.*?#\}/g, '')
+    .replace(/\{%.*?%\}/g, '')
+    .replace(/\/\*.*?\*\//g, '')
+    .replace(/--.*$/, '')
+    .trim();
+}
+
+/**
+ * Name of the select-list column on the cursor line of a model's SQL, if it is
+ * one of `outputColumns`. Handles `expr as alias`, plain `t.column` items and
+ * multi-line expressions (the alias is read from the line that ends the item).
+ */
+export function columnAtCursor(lines: string[], cursorLine: number, outputColumns: string[]): string | undefined {
+  const outputs = new Map(outputColumns.map((c) => [c.toLowerCase(), c]));
+  const known = (name: string | undefined) => (name ? outputs.get(name.toLowerCase()) : undefined);
+  const line = cleanSqlLine(lines[cursorLine] ?? '');
+  if (!line || CLAUSE_START.test(line)) {
+    return undefined;
+  }
+  // Cursor on a line that is a whole item: "x as y," or "t.col,".
+  const plain = PLAIN_COLUMN.exec(line)?.[1];
+  const direct = ALIAS_AT_END.exec(line)?.[1] ?? (plain && !SQL_KEYWORDS.has(plain.toLowerCase()) ? plain : undefined);
+  if (direct) {
+    return known(direct);
+  }
+  // Inside a multi-line item (e.g. a CASE expression): find the line that ends it.
+  for (let i = cursorLine + 1; i < Math.min(lines.length, cursorLine + 40); i++) {
+    const l = cleanSqlLine(lines[i]);
+    if (!l) {
+      continue;
+    }
+    if (CLAUSE_START.test(l) && !/^\)/.test(l)) {
+      return undefined;
+    }
+    const alias = ALIAS_AT_END.exec(l)?.[1];
+    if (alias) {
+      return known(alias);
+    }
+    if (l.endsWith(',')) {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Column entry under the cursor in a YAML properties file, e.g. the cursor on
+ * `- name: lifetime_value` (or its description/tests) inside a model's `columns:`.
+ */
+export function yamlColumnAt(lines: string[], cursorLine: number): string | undefined {
+  const line = Math.max(0, Math.min(cursorLine, lines.length - 1));
+  // Nearest `columns:` key above whose block contains the cursor.
+  for (let i = line; i >= 0; i--) {
+    const m = /^(\s*)columns\s*:\s*$/.exec(lines[i]);
+    if (!m) {
+      continue;
+    }
+    const keyIndent = m[1].length;
+    let end = lines.length;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (isContent(lines[j]) && indentOf(lines[j]) <= keyIndent && !(indentOf(lines[j]) === keyIndent && lines[j].trimStart().startsWith('-'))) {
+        end = j;
+        break;
+      }
+    }
+    if (line <= i || line >= end) {
+      return undefined;
+    }
+    return listItemAt(lines, i + 1, end, line)?.name;
+  }
+  return undefined;
+}
+
+/* ------------------------------------------------------------------ */
 /* Project lookup                                                      */
 /* ------------------------------------------------------------------ */
 
