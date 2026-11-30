@@ -2,7 +2,7 @@
   "name": "its-complicated-dbt",
   "displayName": "It's Complicated for dbt",
   "description": "Interactive dbt lineage graph (DAG) for the whole project, focused on the model you are editing. Works with single dbt projects and multi-root workspaces.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "gmiddleton",
   "license": "MIT",
   "icon": "media/icon.png",

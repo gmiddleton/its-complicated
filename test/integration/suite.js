@@ -137,6 +137,18 @@ async function run() {
     assert.deepStrictEqual(cols['seed.shop.raw_payments'].columns.map((c) => c.name), ['id', 'order_id', 'payment_method', 'amount']);
   });
 
+  await t('column lineage works without documented columns (inferred from downstream usage)', async () => {
+    await open('shop/models/staging/stg_sessions.sql');
+    await waitFor((s) => s.focusId === 'model.shop.stg_sessions', 'stg_sessions');
+    const cols = await vscode.commands.executeCommand('dbtLineage._columns', ['source.shop.web.sessions', 'model.shop.stg_sessions', 'model.shop.customer_sessions']);
+    assert.deepStrictEqual(cols['source.shop.web.sessions'].columns.map((c) => c.name).sort(), ['customer_id', 'is_bot', 'session_id', 'started_at']);
+    const started = cols['model.shop.stg_sessions'].columns.find((c) => c.name === 'started_at');
+    assert.ok(started.inferred);
+    assert.deepStrictEqual(started.deps, [{ node: 'source.shop.web.sessions', column: 'started_at' }]);
+    const last = cols['model.shop.customer_sessions'].columns.find((c) => c.name === 'last_seen_at');
+    assert.deepStrictEqual(last.deps, [{ node: 'model.shop.stg_sessions', column: 'started_at' }]);
+  });
+
   await t('cursor on a column line in SQL / YAML selects that column', async () => {
     const sql = fs.readFileSync(path.join(examples, 'shop/models/marts/customers.sql'), 'utf8').split('\n');
     const ltv = sql.findIndex((l) => /as lifetime_value,/.test(l));

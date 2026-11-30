@@ -23,7 +23,9 @@ right and fitted to the panel.
   **compiled** SQL, so it needs a manifest written by `dbt compile`, `dbt run` or `dbt build`. After plain `dbt parse`
   the Columns button is greyed out (hover it for the reason) and a message in the toolbar says so; model lineage still
   works. Seeds use their CSV header; sources use documented columns or
-  `catalog.json` (`dbt docs generate`) when present. Python models list columns without lineage.
+  `catalog.json` (`dbt docs generate`) when present. **No YAML needed:** columns of undocumented sources (and of
+  models whose SQL cannot be parsed) are inferred from how downstream models use them, and `select *` models pass them
+  through; inferred columns are shown in *italics*. Python models list columns without lineage.
 - **Column under the cursor**: with *follow* on, putting the cursor on a column of a model's SQL (the `... as name` or
   `t.column` line of the select list) or on a column entry under `columns:` in a YAML file highlights that column's
   lineage, switching the Columns view on automatically.

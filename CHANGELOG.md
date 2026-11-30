@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.1
+- Column lineage no longer needs documented columns. Columns of undocumented sources (and of models whose SQL cannot be parsed) are inferred from how downstream models use them, including in joins, `where` and `group by`; models that `select *` from them pass those columns through, so lineage chains like `mart.col ← stg.col ← source.col` work without any YAML. Inferred columns are shown in italics.
+
 ## 0.4.0
 - Column lineage from the editor: put the cursor on a column in a model's SQL (the `... as column_name` or `t.column` line of the select) or on a column entry under `columns:` in a YAML file, and its lineage is highlighted. The Columns view switches on automatically. Needs a manifest from `dbt compile`, `dbt run` or `dbt build`.
 

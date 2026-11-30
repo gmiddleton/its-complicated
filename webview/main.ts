@@ -256,6 +256,8 @@ function buildStyle(): cytoscape.StylesheetJson {
       } as any,
     },
     { selector: 'node.col.note', style: { 'font-style': 'italic', color: muted } as any },
+    // Columns inferred from downstream usage (not documented anywhere).
+    { selector: 'node.col.inferred', style: { 'font-style': 'italic' } as any },
     { selector: 'node.col.row-hover', style: { 'background-color': focus, 'background-opacity': 0.25 } as any },
     { selector: 'node.col.col-dim', style: { 'text-opacity': 0.4 } as any },
     { selector: 'node.col.col-up', style: { 'background-color': UPSTREAM, 'background-opacity': 0.6 } as any },
@@ -514,6 +516,7 @@ function followEditorColumn(node: string | undefined, column: string | undefined
 interface Row {
   label: string;
   column?: string;
+  inferred?: boolean;
 }
 
 /** Rows of a column card: its columns, or a note when nothing is known. */
@@ -523,7 +526,7 @@ function rowsFor(id: string): Row[] {
     return [];
   }
   if (info.columns.length) {
-    return info.columns.map((c) => ({ label: c.name, column: c.name }));
+    return info.columns.map((c) => ({ label: c.name, column: c.name, inferred: c.inferred }));
   }
   const type = nodesById.get(id)?.resourceType;
   return ['model', 'seed', 'snapshot', 'source', 'analysis'].includes(type ?? '') ? [{ label: 'no column information' }] : [];
@@ -547,7 +550,7 @@ function addColumnRows(shown: Set<string>): void {
           w: w - 8,
           mx: -(w - 8) / 2 + 6 + tw / 2, // left-align the label
         },
-        classes: row.column ? 'col' : 'col note',
+        classes: row.column ? `col${row.inferred ? ' inferred' : ''}` : 'col note',
         grabbable: false,
         selectable: false,
       });
@@ -934,9 +937,12 @@ function showColumnDetails(node: string, column: string): void {
     span.title = title;
     detailsEl.appendChild(span);
   };
+  if (col.inferred) {
+    item('inferred from downstream usage', 'Not documented: this column was found because downstream models use it');
+  }
   if (info?.status === 'parsed') {
     item(from.length ? `← ${from.join(', ')}` : '← no upstream columns (computed or constant)', 'Computed from');
-  } else {
+  } else if (!col.inferred) {
     item('lineage unknown', info?.message ?? 'Column names only');
   }
   item(`→ used by ${down.size} column${down.size === 1 ? '' : 's'} downstream`, 'Downstream columns');

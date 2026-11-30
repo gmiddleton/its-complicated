@@ -40,6 +40,8 @@ export interface NodeColumn {
   name: string;
   /** Upstream columns this column is computed from (empty for literals / unknown). */
   deps: ColumnDep[];
+  /** Not declared anywhere: inferred from how downstream models use it. */
+  inferred?: boolean;
 }
 
 export interface NodeColumns {

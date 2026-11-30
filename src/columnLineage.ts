@@ -125,7 +125,14 @@ const depKey = (node: string, column: string) => `${node}\u0000${column}`;
 interface OutCol {
   name: string;
   deps: Set<string>;
+  /** Placeholder for `select *` from this node, whose columns are not known. */
+  star?: string;
 }
+
+const INFERRED_COLUMNS =
+  'Columns inferred from how downstream models use them (none documented). Document them in YAML or run dbt docs generate for the full list.';
+const INFERRED_STAR =
+  'Some columns inferred from downstream usage: this model selects * from an upstream whose columns are not documented.';
 
 type Source =
   | { kind: 'node'; id: string }
@@ -135,6 +142,11 @@ type Source =
 export class ColumnLineage {
   private readonly memo = new Map<string, NodeColumns>();
   private readonly visiting = new Set<string>();
+  /** Nodes whose `select *` hit an upstream with unknown columns. */
+  private readonly stars = new Map<string, Set<string>>();
+  /** Upstream columns a node uses outside its select list (joins, where, group by…). */
+  private readonly mentions = new Map<string, Set<string>>();
+  private analyzed = false;
   private parserInstance: SqlParser | undefined;
 
   /** Loaded on first use so the (large) SQL parser does not slow down extension start-up. */
@@ -149,7 +161,106 @@ export class ColumnLineage {
 
   constructor(private readonly ctx: ColumnContext) {}
 
+  /** Columns and column lineage of a node. The first call analyses the whole project. */
   get(id: string): NodeColumns {
+    this.ensureAnalyzed();
+    return this.memo.get(id) ?? { status: 'unknown', columns: [] };
+  }
+
+  /**
+   * Two passes over the whole project, so results do not depend on which node is
+   * asked for first:
+   *  1. upstream first: columns from SQL (or docs / catalog / CSV header);
+   *  2. downstream first: a node with unknown columns gets the columns its
+   *     children reference; a model selecting * from such a node gets the columns
+   *     used downstream of it, traced back to that node.
+   */
+  private ensureAnalyzed(): void {
+    if (this.analyzed) {
+      return;
+    }
+    this.analyzed = true;
+    const order: string[] = [];
+    const seen = new Set<string>();
+    const visit = (id: string) => {
+      if (seen.has(id)) {
+        return;
+      }
+      seen.add(id);
+      for (const d of this.ctx.nodes.get(id)?.dependsOn ?? []) {
+        if (this.ctx.nodes.has(d)) {
+          visit(d);
+        }
+      }
+      order.push(id);
+    };
+    [...this.ctx.nodes.keys()].sort().forEach(visit);
+    order.forEach((id) => this.base(id));
+
+    const children = new Map<string, string[]>();
+    for (const n of this.ctx.nodes.values()) {
+      for (const d of n.dependsOn) {
+        const list = children.get(d);
+        if (list) {
+          list.push(n.id);
+        } else {
+          children.set(d, [n.id]);
+        }
+      }
+    }
+    for (const id of [...order].reverse()) {
+      const result = this.memo.get(id);
+      if (!result) {
+        continue;
+      }
+      // Column names children use on this node, in a stable order.
+      const used: string[] = [];
+      const usedLower = new Set<string>();
+      const use = (column: string) => {
+        if (!usedLower.has(column.toLowerCase())) {
+          usedLower.add(column.toLowerCase());
+          used.push(column);
+        }
+      };
+      for (const child of (children.get(id) ?? []).sort()) {
+        for (const c of this.memo.get(child)?.columns ?? []) {
+          c.deps.filter((d) => d.node === id).forEach((d) => use(d.column));
+        }
+        for (const key of this.mentions.get(child) ?? []) {
+          const [n, column] = key.split('\u0000');
+          if (n === id) {
+            use(column);
+          }
+        }
+      }
+      if (!used.length) {
+        continue;
+      }
+      const starSources = this.stars.get(id);
+      if (result.columns.length === 0) {
+        this.memo.set(id, {
+          status: result.status === 'parsed' ? 'parsed' : 'listed',
+          columns: used.map((name) => ({
+            name,
+            deps: [...(starSources ?? [])].map((node) => ({ node, column: name })),
+            inferred: true,
+          })),
+          message: starSources?.size ? INFERRED_STAR : [result.message, INFERRED_COLUMNS].filter(Boolean).join(' '),
+        });
+      } else if (starSources?.size) {
+        const have = new Set(result.columns.map((c) => c.name.toLowerCase()));
+        const extra = used
+          .filter((name) => !have.has(name.toLowerCase()))
+          .map((name) => ({ name, deps: [...starSources].map((node) => ({ node, column: name })), inferred: true }));
+        if (extra.length) {
+          this.memo.set(id, { ...result, columns: [...result.columns, ...extra], message: INFERRED_STAR });
+        }
+      }
+    }
+  }
+
+  /** Pass 1 for one node (memoised; recurses upstream only). */
+  private base(id: string): NodeColumns {
     const cached = this.memo.get(id);
     if (cached) {
       return cached;
@@ -228,7 +339,12 @@ export class ColumnLineage {
       return listedOnly('No SELECT statement found');
     }
     try {
-      const out = this.resolveSelect(select, new Map(), node);
+      const all = this.resolveSelect(select, new Map(), node);
+      const starSources = new Set(all.filter((c) => c.star).map((c) => c.star!));
+      if (starSources.size) {
+        this.stars.set(id, starSources);
+      }
+      const out = all.filter((c) => !c.star);
       return {
         status: 'parsed',
         columns: out.map((c) => ({
@@ -246,7 +362,7 @@ export class ColumnLineage {
 
   /** Output column names of an upstream node, for `select *` and unqualified references. */
   private columnsOf(id: string): string[] {
-    return this.get(id).columns.map((c) => c.name);
+    return this.base(id).columns.map((c) => c.name);
   }
 
   private resolveRelation(from: any, node: ColumnNodeInfo): string | undefined {
@@ -298,6 +414,14 @@ export class ColumnLineage {
       order.push(src);
     }
 
+    // Columns used outside the select list still tell us which columns upstreams have.
+    const mentioned = this.mentions.get(node.id) ?? new Set<string>();
+    this.mentions.set(node.id, mentioned);
+    const clauses = [ast.where, ast.having, ast.groupby, ast.orderby, ...(ast.from ?? []).map((f: any) => f.on)];
+    for (const ref of collectRefs(clauses)) {
+      this.resolveRef(ref, scope, order).forEach((d) => mentioned.add(d));
+    }
+
     const out: OutCol[] = [];
     const columns = ast.columns === '*' ? [{ expr: { type: 'column_ref', table: null, column: '*' } }] : ast.columns ?? [];
     for (const item of columns) {
@@ -332,10 +456,13 @@ export class ColumnLineage {
 
   private expand(src: Source): OutCol[] {
     if (src.kind === 'derived') {
-      return src.cols.map((c) => ({ name: c.name, deps: new Set(c.deps) }));
+      return src.cols.map((c) => ({ name: c.name, deps: new Set(c.deps), star: c.star }));
     }
     if (src.kind === 'node') {
-      return this.columnsOf(src.id).map((name) => ({ name, deps: new Set([depKey(src.id, name)]) }));
+      const names = this.columnsOf(src.id);
+      return names.length
+        ? names.map((name) => ({ name, deps: new Set([depKey(src.id, name)]) }))
+        : [{ name: '*', deps: new Set<string>(), star: src.id }];
     }
     return [];
   }
@@ -351,13 +478,28 @@ export class ColumnLineage {
       src =
         order.find((s) => s.kind === 'derived' && s.cols.some((c) => c.name.toLowerCase() === col)) ??
         order.find((s) => s.kind === 'node' && this.columnsOf(s.id).some((c) => c.toLowerCase() === col));
+      if (!src) {
+        // Not found among known columns: if exactly one source's columns are unknown
+        // (undocumented, or itself select *), the column must come from there.
+        const unknown = order.filter(
+          (s) =>
+            (s.kind === 'node' && this.columnsOf(s.id).length === 0) ||
+            (s.kind === 'derived' && s.cols.some((c) => c.star)),
+        );
+        src = unknown.length === 1 ? unknown[0] : undefined;
+      }
     }
     if (!src) {
       return [];
     }
     const col = ref.column.toLowerCase();
     if (src.kind === 'derived') {
-      return [...(src.cols.find((c) => c.name.toLowerCase() === col)?.deps ?? [])];
+      const found = src.cols.find((c) => !c.star && c.name.toLowerCase() === col);
+      if (found) {
+        return [...found.deps];
+      }
+      // CTE / sub-query that is `select *` from a node with unknown columns.
+      return src.cols.filter((c) => c.star).map((c) => depKey(c.star!, ref.column));
     }
     if (src.kind === 'node') {
       const actual = this.columnsOf(src.id).find((c) => c.toLowerCase() === col) ?? ref.column;

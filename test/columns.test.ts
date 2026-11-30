@@ -117,3 +117,89 @@ test('reports models that are not compiled or cannot be parsed', () => {
   ctx.nodes.get('model.shop.orders')!.compiledCode = undefined;
   assert.match(new ColumnLineage(ctx).get('model.shop.orders').message ?? '', /Not compiled/);
 });
+
+function undocumented(): ColumnLineage {
+  const nodes = new Map<string, ColumnNodeInfo>();
+  const add = (id: string, extra: Partial<ColumnNodeInfo>) => {
+    const name = id.split('.').pop()!;
+    nodes.set(id, {
+      id, name, packageName: 'p', documentedColumns: [], identifier: name, dependsOn: [], resourceType: 'model', ...extra,
+    } as ColumnNodeInfo);
+  };
+  add('source.p.raw.orders', { resourceType: 'source', schema: 'raw', sourceName: 'raw' });
+  add('source.p.raw.customers', { resourceType: 'source', schema: 'raw', sourceName: 'raw' });
+  add('model.p.stg_orders', { language: 'sql', compiledCode: 'select * from raw.orders', dependsOn: ['source.p.raw.orders'] });
+  add('model.p.stg_cte', {
+    language: 'sql',
+    compiledCode: 'with src as (select * from raw.orders) select id as order_id, status from src',
+    dependsOn: ['source.p.raw.orders'],
+  });
+  add('model.p.fct', {
+    language: 'sql',
+    compiledCode: 'select o.id as order_id, o.amount * 2 as doubled, o.status from stg_orders o',
+    dependsOn: ['model.p.stg_orders'],
+  });
+  add('model.p.joined', {
+    language: 'sql',
+    compiledCode: 'select order_id, doubled, region from fct join raw.customers c on c.id = fct.order_id',
+    dependsOn: ['model.p.fct', 'source.p.raw.customers'],
+  });
+  add('model.p.broken', {
+    language: 'sql',
+    compiledCode: 'select from where',
+    dependsOn: ['source.p.raw.orders'],
+  });
+  add('model.p.after_broken', {
+    language: 'sql',
+    compiledCode: 'select b.total from broken b',
+    dependsOn: ['model.p.broken'],
+  });
+  return new ColumnLineage({ adapterType: 'postgres', nodes });
+}
+
+test('infers columns of undocumented sources and select * models from downstream usage', () => {
+  const cl = undocumented();
+  const src = cl.get('source.p.raw.orders');
+  assert.equal(src.status, 'listed');
+  assert.deepEqual(src.columns.map((c) => c.name).sort(), ['amount', 'id', 'status']);
+  assert.ok(src.columns.every((c) => c.inferred));
+  assert.match(src.message ?? '', /inferred/i);
+
+  // select * from the undocumented source: columns used downstream, traced to the source.
+  assert.deepEqual(deps(cl, 'model.p.stg_orders'), {
+    id: ['source.p.raw.orders.id'],
+    amount: ['source.p.raw.orders.amount'],
+    status: ['source.p.raw.orders.status'],
+  });
+  assert.ok(cl.get('model.p.stg_orders').columns.every((c) => c.inferred));
+  // CTE that is select * from the source.
+  assert.deepEqual(deps(cl, 'model.p.stg_cte'), { order_id: ['source.p.raw.orders.id'], status: ['source.p.raw.orders.status'] });
+  // End-to-end chain: fct.doubled <- stg_orders.amount <- raw.orders.amount.
+  assert.deepEqual(deps(cl, 'model.p.fct').doubled, ['model.p.stg_orders.amount']);
+});
+
+test('unqualified column in a join with one undocumented source is attributed to it', () => {
+  const cl = undocumented();
+  assert.deepEqual(deps(cl, 'model.p.joined'), {
+    order_id: ['model.p.fct.order_id'],
+    doubled: ['model.p.fct.doubled'],
+    region: ['source.p.raw.customers.region'],
+  });
+  assert.deepEqual(cl.get('source.p.raw.customers').columns.map((c) => c.name).sort(), ['id', 'region']);
+});
+
+test('a model whose SQL cannot be parsed gets column names from downstream usage', () => {
+  const r = undocumented().get('model.p.broken');
+  assert.deepEqual(r.columns.map((c) => c.name), ['total']);
+  assert.match(r.message ?? '', /Could not parse SQL/);
+});
+
+test('results do not depend on which node is asked for first', () => {
+  const snapshot = (cl: ColumnLineage) =>
+    JSON.stringify(['source.p.raw.orders', 'model.p.stg_orders', 'model.p.fct', 'model.p.joined'].map((id) => cl.get(id)));
+  const a = undocumented();
+  a.get('model.p.joined');
+  const b = undocumented();
+  b.get('source.p.raw.orders');
+  assert.equal(snapshot(a), snapshot(b));
+});

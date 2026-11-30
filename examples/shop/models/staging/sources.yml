@@ -28,3 +28,7 @@ sources:
           - name: id
           - name: account_manager
           - name: region
+  - name: web
+    description: Website events (columns not documented on purpose)
+    tables:
+      - name: sessions
