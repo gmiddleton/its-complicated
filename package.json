@@ -1,8 +1,8 @@
 {
   "name": "its-complicated-dbt",
-  "displayName": "It's Complicated for dbt",
-  "description": "Interactive dbt lineage graph (DAG) for the whole project, focused on the model you are editing. Works with single dbt projects and multi-root workspaces.",
-  "version": "0.4.1",
+  "displayName": "It's Complicated for dbt Core",
+  "description": "Interactive model and column-level lineage for dbt Core: see everything upstream and downstream of the model you are editing, down to individual columns. Works with single dbt projects and multi-root workspaces.",
+  "version": "0.4.2",
   "publisher": "gmiddleton",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -35,7 +35,8 @@
     "dbt lineage",
     "dbt dag",
     "dbt-core",
-    "lineage graph"
+    "lineage graph",
+    "dbt core"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
@@ -140,7 +141,7 @@
       }
     ],
     "configuration": {
-      "title": "It's Complicated for dbt",
+      "title": "It's Complicated for dbt Core",
       "properties": {
         "dbtLineage.showTests": {
           "type": "boolean",

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.2
+- Renamed to **It's Complicated for dbt Core** (the extension ID `gmiddleton.its-complicated-dbt` is unchanged, so existing installs keep updating).
+
 ## 0.4.1
 - Column lineage no longer needs documented columns. Columns of undocumented sources (and of models whose SQL cannot be parsed) are inferred from how downstream models use them, including in joins, `where` and `group by`; models that `select *` from them pass those columns through, so lineage chains like `mart.col ← stg.col ← source.col` work without any YAML. Inferred columns are shown in italics.
 

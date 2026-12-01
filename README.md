@@ -1,4 +1,4 @@
-# It's Complicated for dbt
+# It's Complicated for dbt Core
 
 *Relationship status of every model in your dbt project: it's complicated.*
 
@@ -44,7 +44,7 @@ right and fitted to the panel.
 
 ## Install
 
-Search for **It's Complicated for dbt** in the VS Code Extensions view, or run:
+Search for **It's Complicated for dbt Core** in the VS Code Extensions view, or run:
 
 ```bash
 code --install-extension gmiddleton.its-complicated-dbt
