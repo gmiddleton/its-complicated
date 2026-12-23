@@ -338,7 +338,6 @@ class LineageController implements vscode.Disposable {
       if (this.registry.projectForFile(fsPath) === project) {
         const loc = this.registry.locate(project, fsPath);
         if (loc) {
-          this.focusColumn = undefined;
           const isYaml = /\.ya?ml$/i.test(loc.relPath);
           const id = resolveNodeForFile(
             result.graph,
@@ -350,12 +349,15 @@ class LineageController implements vscode.Disposable {
               : undefined,
             CASE_INSENSITIVE,
           );
+          const column = id ? await this.columnUnderCursor(result, id, loc.relPath, editor) : undefined;
+          if (seq !== this.seq) {
+            return;
+          }
+          // Only change the focus once nothing is left to wait for, so that it never gets ahead of
+          // the graph, and a superseded update doesn't leave a focus that was never shown.
+          this.focusColumn = column;
           if (id) {
             this.focusId = id;
-            this.focusColumn = await this.columnUnderCursor(result, id, loc.relPath, editor);
-            if (seq !== this.seq) {
-              return;
-            }
           } else if (MODEL_FILE_RE.test(loc.relPath) && !loc.relPath.startsWith(project.targetPath + '/')) {
             notice = `“${path.basename(loc.relPath)}” is not in the manifest yet — run “dbt parse” to refresh it.`;
           }
