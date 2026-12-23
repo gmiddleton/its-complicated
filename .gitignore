@@ -10,3 +10,4 @@ examples/**/build/*
 !examples/**/build/manifest.json
 .vscode-test/
 examples/**/.user.yml
+.DS_Store
