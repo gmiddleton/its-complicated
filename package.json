@@ -204,7 +204,7 @@
     "test:integration": "npm run build && node test/integration/runTest.js"
   },
   "dependencies": {
-    "cytoscape": "^3.35.0",
+    "cytoscape": "^3.35.1",
     "cytoscape-dagre": "^4.1.0",
     "node-sql-parser": "^5.4.0",
     "yaml": "^2.9.1"
@@ -217,6 +217,6 @@
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }
